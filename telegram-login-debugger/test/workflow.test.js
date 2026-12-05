@@ -278,6 +278,70 @@ test('SafeLogger واقعی warn خطای ایمیل را ثبت می‌کند �
   }
 });
 
+test('PHONE_HASH_EXPIRED فقط یک sendCode تازه می‌سازد و hash جدید را در ایمیل استفاده می‌کند', async () => {
+  const requests = [];
+  const logs = [];
+  let sendCount = 0;
+  const newHash = 'new-hash-after-expiry';
+  const client = { invoke: async (request) => {
+    requests.push(request);
+    if (request instanceof Api.auth.SendCode) {
+      sendCount += 1;
+      return new Api.auth.SentCode({ type: new Api.auth.SentCodeTypeApp({ length: 5 }), phoneCodeHash: sendCount === 1 ? hash : newHash });
+    }
+    if (request instanceof Api.account.SendVerifyEmailCode) {
+      if (request.purpose.phoneCodeHash === hash) throw Object.assign(new Error('expired'), { errorMessage: 'PHONE_HASH_EXPIRED' });
+      assert.equal(request.purpose.phoneCodeHash, newHash);
+      return new Api.account.SentEmailCode({ emailPattern: 'p•••@example.com', length: 6 });
+    }
+    if (request instanceof Api.account.VerifyEmail) {
+      assert.equal(request.purpose.phoneCodeHash, newHash);
+      return new Api.account.EmailVerifiedLogin({ sentCode: new Api.auth.SentCode({ type: new Api.auth.SentCodeTypeSms({ length: 5 }), phoneCodeHash: 'final-hash' }) });
+    }
+    if (request instanceof Api.auth.SignIn) {
+      assert.equal(request.phoneCodeHash, 'final-hash');
+      return new Api.auth.Authorization({ user: new Api.User({ id: 1, firstName: 'Test' }) });
+    }
+    throw new Error(`درخواست غیرمنتظره: ${request.className}`);
+  } };
+  const flow = new LoginDebugger({
+    client, apiId: 1, apiHash: 'a'.repeat(32),
+    logger: { info: (step, data) => logs.push({ step, data }), warn: (step, data) => logs.push({ step, data }), error: () => {} },
+    prompt: { email: async () => 'person@example.com', emailCode: async () => '123456', code: async () => '12345' },
+  });
+  await flow.sendInitialCode(phone);
+  assert.equal(sendCount, 2);
+  assert.deepEqual(requests.map((item) => item.className), ['auth.SendCode', 'account.SendVerifyEmailCode', 'auth.SendCode', 'account.SendVerifyEmailCode', 'account.VerifyEmail', 'auth.SignIn']);
+  const traces = logs.filter((entry) => entry.step === 'اثر هویتی sendCode' || entry.step === 'اثر هویتی sendVerifyEmailCode');
+  assert.ok(traces.every((entry) => entry.data.phoneMatches && entry.data.clientId === flow.clientId));
+  assert.equal(traces.length, 4);
+  assert.ok(traces[0].data.hashFingerprint == null);
+  assert.equal(traces[1].data.hashFingerprint, traces[1].data.requestHashFingerprint);
+  assert.notEqual(traces[1].data.hashFingerprint, traces[3].data.hashFingerprint);
+  assert.equal(traces[3].data.hashFingerprint, traces[3].data.requestHashFingerprint);
+  assert.ok(!JSON.stringify(logs).includes(hash));
+  assert.ok(!JSON.stringify(logs).includes(newHash));
+});
+
+test('PHONE_HASH_EXPIRED دوم دیگر sendCode نمی‌سازد و manual fallback می‌شود', async () => {
+  let sendCount = 0;
+  const client = { invoke: async (request) => {
+    if (request instanceof Api.auth.SendCode) {
+      sendCount += 1;
+      return new Api.auth.SentCode({ type: new Api.auth.SentCodeTypeApp({ length: 5 }), phoneCodeHash: `hash-${sendCount}` });
+    }
+    if (request instanceof Api.account.SendVerifyEmailCode) throw Object.assign(new Error('expired'), { errorMessage: 'PHONE_HASH_EXPIRED' });
+    return new Api.auth.Authorization({ user: new Api.User({ id: 1, firstName: 'Test' }) });
+  } };
+  const flow = new LoginDebugger({
+    client, apiId: 1, apiHash: 'a'.repeat(32),
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+    prompt: { email: async () => 'person@example.com', code: async (options) => { assert.equal(options.channel, 'app'); return '12345'; } },
+  });
+  await flow.sendInitialCode(phone);
+  assert.equal(sendCount, 2);
+});
+
 test('در ایمیل setup ورودی‌ها به API می‌رسند ولی در logger نوشته نمی‌شوند', async () => {
   const requests = [];
   const logs = [];

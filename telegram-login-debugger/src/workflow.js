@@ -1,5 +1,11 @@
+import { createHash } from 'node:crypto';
 import { Api } from 'teleproto';
 import { constructorName, decideNextAction, describeError, normalizeCode, safeSentCode } from './protocol.js';
+
+export function hashFingerprint(value) {
+  if (typeof value !== 'string' || value.length === 0) return null;
+  return createHash('sha256').update(value, 'utf8').digest('hex').slice(0, 16);
+}
 
 export function createLoginState(phone) {
   return { phone, phoneCodeHash: null, sent: null, responseCount: 0, completed: false };
@@ -11,6 +17,7 @@ export function updateLoginState(state, response, now = Date.now()) {
   if (sent.result === 'sent_code') {
     if (!sent.type || sent.type === 'unknown') throw new Error('نوع sentCode ناشناخته است؛ phone_code_hash را مصرف نمی‌کنیم.');
     state.phoneCodeHash = response.phoneCodeHash;
+    state.hashFingerprint = hashFingerprint(response.phoneCodeHash);
     state.sent = sent;
     state.responseCount += 1;
   }
@@ -89,6 +96,8 @@ export class LoginDebugger {
     this.promptTimeoutMs = 240_000;
     this.maxCodeAttempts = 5;
     this.maxRestarts = 1;
+    this.maxHashRefreshes = 1;
+    this.clientId = (globalThis.crypto?.randomUUID?.() || `${process.pid}-${Date.now()}-${Math.random()}`).slice(0, 36);
   }
 
   async sendInitialCode(phone) {
@@ -98,13 +107,15 @@ export class LoginDebugger {
   }
 
   async start(state) {
-    this.logger.info('auth.sendCode', { request: 'auth.SendCode', restart: state.responseCount > 0 });
-    const response = await this.client.invoke(new Api.auth.SendCode({
+    this.logger.info('auth.sendCode', { request: 'auth.SendCode', restart: state.responseCount > 0, clientId: this.clientId, phoneLength: state.phone.length });
+    const request = new Api.auth.SendCode({
       phoneNumber: state.phone,
       apiId: this.apiId,
       apiHash: this.apiHash,
       settings: new Api.CodeSettings({}),
-    }));
+    });
+    this.logger.info('اثر هویتی sendCode', this.identityTrace(state, request));
+    const response = await this.client.invoke(request);
     return this.handleResponse(state, response);
   }
 
@@ -139,12 +150,42 @@ export class LoginDebugger {
     return this.handleResponse(state, response);
   }
 
-  async appEmailSetup(state) {
+  identityTrace(state, request) {
+    return {
+      clientId: this.clientId,
+      phoneLength: state.phone.length,
+      phoneMatches: (request.purpose?.phoneNumber || request.phoneNumber) === state.phone,
+      hashFingerprint: state.hashFingerprint,
+      hashLength: state.phoneCodeHash?.length || 0,
+      requestHashFingerprint: hashFingerprint(request.purpose?.phoneCodeHash || request.phoneCodeHash),
+    };
+  }
+
+  async refreshForEmail(state) {
+    this.logger.warn('PHONE_HASH_EXPIRED؛ یک sendCode تازه برای همان شاخه ایمیل', { strategy: 'app_email', clientId: this.clientId, oldHashFingerprint: state.hashFingerprint });
+    this.logger.info('auth.sendCode', { request: 'auth.SendCode', hashRefresh: true, clientId: this.clientId, phoneLength: state.phone.length });
+    const request = new Api.auth.SendCode({
+      phoneNumber: state.phone, apiId: this.apiId, apiHash: this.apiHash, settings: new Api.CodeSettings({}),
+    });
+    this.logger.info('اثر هویتی sendCode', this.identityTrace(state, request));
+    const response = await this.client.invoke(request);
+    const sent = updateLoginState(state, response, this.now());
+    this.logger.info('پاسخ sendCode تازه برای ایمیل', { attempt: state.responseCount, ...sent, hashFingerprint: state.hashFingerprint });
+    if (sent.type !== 'app') {
+      this.logger.warn('sendCode تازه دیگر app نیست؛ به پردازش همان پاسخ سرور می‌رود', { type: sent.type });
+      return this.handleResponse(state, response);
+    }
+    return null;
+  }
+
+  async appEmailSetup(state, hashRefreshes = 0) {
     const requests = createRequests(state);
     try {
       this.logger.info('شاخه app -> راه‌اندازی ایمیل', { strategy: 'app_email', request: 'account.sendVerifyEmailCode' });
       const email = await this.prompt.email();
-      const sentEmail = await this.client.invoke(requests.emailCode(email));
+      const request = requests.emailCode(email);
+      this.logger.info('اثر هویتی sendVerifyEmailCode', this.identityTrace(state, request));
+      const sentEmail = await this.client.invoke(request);
       const codeLength = sentEmail.length;
       if (!Number.isInteger(codeLength)) throw new Error('طول کد ایمیل در پاسخ تلگرام موجود نیست.');
       this.logger.info('کد راه‌اندازی ایمیل ارسال شد', { strategy: 'app_email', emailPattern: sentEmail.emailPattern, codeLength });
@@ -157,6 +198,11 @@ export class LoginDebugger {
       this.logger.info('پاسخ emailVerifiedLogin دریافت شد', { strategy: 'app_email', result: 'emailVerifiedLogin' });
       return await this.handleResponse(state, verified.sentCode);
     } catch (error) {
+      if (error.errorMessage === 'PHONE_HASH_EXPIRED' && hashRefreshes < this.maxHashRefreshes) {
+        const result = await this.refreshForEmail(state);
+        if (result !== null) return result;
+        return this.appEmailSetup(state, hashRefreshes + 1);
+      }
       this.logger.warn('شاخه ایمیل app ناموفق؛ بازگشت به کد داخل تلگرام', { strategy: 'app_email', ...describeError(error) });
       return this.manualSignIn(state);
     }
