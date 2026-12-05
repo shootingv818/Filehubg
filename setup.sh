@@ -66,7 +66,9 @@ server {
 EOF
 ln -sf /etc/nginx/sites-available/filehub /etc/nginx/sites-enabled/filehub
 rm -f /etc/nginx/sites-enabled/default
-nginx -t && systemctl reload nginx
+nginx -t
+systemctl enable nginx >/dev/null 2>&1 || true
+systemctl restart nginx || systemctl start nginx || true
 
 echo "==> اجرای همیشه‌روشن با PM2..."
 pm2 delete filehub >/dev/null 2>&1 || true
