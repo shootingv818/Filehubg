@@ -3,18 +3,31 @@ set -Eeuo pipefail
 
 cd "$(dirname "$0")"
 
-if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
+NODE_MAJOR=0
+if command -v node >/dev/null 2>&1; then
+  NODE_MAJOR="$(node -p 'Number(process.versions.node.split(".")[0])')"
+fi
+
+if [ "$NODE_MAJOR" -lt 20 ] || ! command -v npm >/dev/null 2>&1; then
   if command -v apt-get >/dev/null 2>&1; then
     SUDO=""
     if [ "$(id -u)" -ne 0 ]; then
       if ! command -v sudo >/dev/null 2>&1; then
-        printf '%s\n' 'Node.js و npm لازم‌اند؛ نصب آن‌ها به root نیاز دارد.' >&2
+        printf '%s\n' 'ارتقای Node.js به root یا sudo نیاز دارد.' >&2
         exit 1
       fi
       SUDO="sudo"
     fi
+    if [ "$NODE_MAJOR" -gt 0 ]; then
+      printf 'ارتقای Node.js %s به Node.js 22 LTS…\n' "$(node --version)"
+    fi
+    export DEBIAN_FRONTEND=noninteractive
     $SUDO apt-get update
-    $SUDO apt-get install -y nodejs npm
+    $SUDO apt-get install -y ca-certificates curl
+    # مخزن رسمی NodeSource؛ جایگزین Node قدیمی apt می‌شود، نه یک بسته کنار آن.
+    curl -fsSL https://deb.nodesource.com/setup_22.x | $SUDO -E bash -
+    $SUDO apt-get install -y --allow-downgrades nodejs
+    hash -r
   else
     printf '%s\n' 'Node.js 20 یا بالاتر و npm را نصب کنید و دوباره اجرا کنید.' >&2
     exit 1
@@ -22,10 +35,11 @@ if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
 fi
 
 NODE_MAJOR="$(node -p 'Number(process.versions.node.split(".")[0])')"
-if [ "$NODE_MAJOR" -lt 20 ]; then
-  printf 'نسخه فعلی Node.js: %s؛ نسخه 20 یا بالاتر لازم است.\n' "$(node --version)" >&2
+if [ "$NODE_MAJOR" -lt 20 ] || ! command -v npm >/dev/null 2>&1; then
+  printf 'Node.js 20+ یا npm در دسترس نیست؛ نسخه فعلی: %s\n' "$(node --version)" >&2
   exit 1
 fi
+printf 'استفاده از Node.js %s و npm %s\n' "$(node --version)" "$(npm --version)"
 
 if [ ! -f .env ]; then
   cp .env.example .env
