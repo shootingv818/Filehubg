@@ -1,120 +1,84 @@
-# Telegram Login Debugger
+# Telegram Login Debugger — فلوی نهایی ایمیل
 
-اسکریپت مستقل Node.js برای بررسی مرحله‌به‌مرحله ورود **حساب و شماره خودتان** با MTProto رسمی و کتابخانه نگهداری‌شده `teleproto` (سازگار با GramJS). هدف ابزار تشخیص این است که تلگرام واقعاً کدام کانال (ایمیل، SMS، اپ، تماس یا Fragment) را انتخاب کرده است.
+ابزار آزمایشی Node.js با `teleproto 1.236.0` برای ورود اکانت **بدون loginEmail**. هیچ تضمینی برای SMS، ایمیل یا موفقیت سرور وجود ندارد؛ تست‌های mock فقط صحت منطق و serializer را نشان می‌دهند.
 
-> **محدودیت قطعی تلگرام:** هیچ پارامتری برای اجبار `sendCode` به SMS یا اجبار درخواست ایمیل وجود ندارد. سرور تلگرام تصمیم می‌گیرد. در بسیاری از حساب‌ها SMS/تماس فقط با اپ رسمی موبایل و Firebase/Play Integrity ممکن است. این پروژه هیچ fingerprint، اعتبارنامه اپ رسمی یا توکن امنیتی را جعل نمی‌کند و SMS را تضمین نمی‌کند.
-
-## نصب روی سرور از GitHub
+## تنظیمات
 
 ```bash
-git clone https://github.com/shootingv818/Filehubg.git
-cd Filehubg/telegram-login-debugger
-bash install.sh
-```
-
-اگر مخزن قبلاً روی سرور هست:
-
-```bash
-cd /path/to/Filehubg
-git pull origin main
-cd telegram-login-debugger
-bash install.sh
-```
-
-نصب‌کننده Node.js و npm را بررسی، وابستگی‌های lock‌شده را نصب و تست‌ها را اجرا می‌کند. روی Ubuntu/Debian اگر Node قدیمی‌تر از 20 یا npm موجود نباشد، نسخه‌ی 22 LTS را از مخزن رسمی NodeSource نصب/ارتقا می‌دهد؛ در سایر سیستم‌ها Node 20+ را دستی نصب کنید. این اسکریپت هیچ درخواستی به تلگرام نمی‌فرستد.
-
-## نصب
-
-Node.js نسخه ۲۰ یا بالاتر لازم است.
-
-```sh
-cd telegram-login-debugger
-npm install
 cp .env.example .env
+chmod 600 .env
 ```
 
-از حساب خودتان در <https://my.telegram.org/apps> یک `api_id` و `api_hash` بسازید و در `.env` بگذارید. این فایل در Git نادیده گرفته می‌شود.
-
-```env
-TELEGRAM_API_ID=12345678
-TELEGRAM_API_HASH=your_private_32_character_hash
-```
+متغیرها:
+- `TELEGRAM_API_ID` / `TELEGRAM_API_HASH`: جفت شخصی شما در حالت بدون پروفایل رسمی.
+- `TELEGRAM_LOGIN_EMAIL`: ایمیل خودتان؛ دیگر در هر تلاش پرسیده نمی‌شود و ماسک می‌شود.
+- `TELEGRAM_EMAIL_DOMAIN`: دامنه‌ی شما برای ساخت `t{phone}@domain` پس از `PHONE_HASH_EXPIRED` یا رد ایمیل.
+- `TELEGRAM_LOGIN_COOLDOWN_MINUTES=5`: cooldown بین اجراهای همان شماره.
+- `TELEGRAM_SESSION_FILE=telegram.session`: نام خصوصی session در `.runtime`.
+- `TELEGRAM_APP_EMAIL=true`: مسیر ایمیل در پاسخ app.
 
 ## اجرا
 
-```sh
-npm start
-# یا:
+```bash
+npm ci
 node src/cli.js
-# خاموش‌کردن فقط شاخه‌ی ایمیلِ app:
-node src/cli.js --no-app-email
-# تست اختیاری auth.signIn با کد غلط؛ فقط برای تشخیص hash و با یک RPC اضافه:
-node src/cli.js --probe-invalid-code
-# فقط برای اکانتی که loginEmailPattern واقعی دارد:
-node src/cli.js --reset-login-email
+# پروفایل رسمی؛ apiId و apiHash همیشه جفت عوض می‌شوند:
+node src/cli.js --official-profile=android
+node src/cli.js --official-profile=desktop
+# آزمایش دو ترکیب sendCode با cooldown چنددقیقه‌ای بین آن‌ها:
+node src/cli.js --official-profile=android --send-code-variants
+# تست کد غلط پس از تلاش ناموفق:
+node src/cli.js --official-profile=android --probe-invalid-code
 ```
 
-1. شماره را بین‌المللی وارد کنید؛ مثلاً `+989121234567`.
-2. ابزار `auth.sendCode` را صدا می‌زند و نوع واقعی `type` و `next_type` و `timeout` را نمایش می‌دهد.
-3. اگر پاسخ `app` باشد، شاخه‌ی پیش‌فرض ایمیل اجرا می‌شود: ایمیل خودتان را می‌گیرد و `account.sendVerifyEmailCode` با `EmailVerifyPurposeLoginSetup` صدا می‌زند، سپس کد را با طول اعلام‌شده می‌خواند و `account.verifyEmail` را اجرا می‌کند. پاسخ `emailVerifiedLogin.sentCode` با **hash و type داخل همان پاسخ** به جریان برمی‌گردد؛ تازه‌بودن یا تغییر hash تضمین نمی‌شود. اگر ایمیل خطا بدهد، خطای امن ثبت و `manual_code` آخرین fallback می‌شود.
-4. اگر سرور `email_setup_required` بدهد، ایمیل خودتان و سپس کد ایمیل را می‌گیرد؛ با `account.sendVerifyEmailCode` و `EmailVerifyPurposeLoginSetup` و در نهایت `auth.signIn(emailVerification=...)`.
-5. اگر کد از قبل به ایمیل تنظیم‌شده رفته باشد، فقط کد ایمیل را می‌گیرد.
-6. اگر سرور `next_type=sms` بدهد، تا پایان `timeout` صبر می‌کند و سپس فقط یک `auth.resendCode` می‌زند. در غیر این صورت resend انجام نمی‌شود. پاسخ `type=sms` نیز پرامپت کد SMS را باز می‌کند.
-7. کد نامعتبر پرامپت را باز نگه می‌دارد (حداکثر ۵ تلاش). کد منقضی فقط یک `sendCode` جدید ایجاد می‌کند. `SESSION_PASSWORD_NEEDED` با SRP امن خود teleproto و رمز پنهان ادامه می‌یابد.
+`--official-profile` مدل، نسخه‌ی سیستم، platform، appVersion و زبان‌ها را نیز انتخاب و لاگ می‌کند. `platform` در socket استفاده می‌شود و جزئیات واقعی TL `initConnection` توسط خود teleproto ساخته می‌شود. API HASH کامل در لاگ نمی‌رود.
 
-کدهای فارسی/عربی و خط‌تیره‌دار نرمال می‌شوند و طول دقیق آن‌ها از پاسخ سرور کنترل می‌شود. ورودی API hash، کدها و رمز 2FA هنگام تایپ پنهان است. کد، شماره کامل، ایمیل، `phone_code_hash` و session در گزارش‌ها ذخیره نمی‌شوند.
+**در اجرای عادی `sendCode` یک‌بار انجام می‌شود.** دو ترکیب فقط با `--send-code-variants` فعال‌اند و بین آن‌ها cooldown اعمال می‌شود؛ هیچ‌کدام تضمین تحویل کد روی خط نیستند.
 
-### تطبیق کلاس‌ها و login email
+## جریان
 
-در `teleproto` نصب‌شده، `SendVerifyEmailCode` دارای ID برابر `98e037bb` و `EmailVerifyPurposeLoginSetup` دارای ID برابر `4345be73` است؛ لاگ هر دو ID و `instanceof` را پیش از invoke ثبت می‌کند. سازنده با `{ email, purpose }` صدا زده می‌شود و serializer خود کتابخانه ترتیب رسمی TL یعنی `purpose` سپس `email` را انجام می‌دهد. `phoneCodeHash` فقط از آخرین `SentCode` خوانده می‌شود.
+1. `account.getPassword()` و لاگ `hasPassword`/`loginEmailPattern`.
+2. اگر `loginEmailPattern` موجود باشد: وضعیت `has_email` و توقف، بدون تلاش دیگر.
+3. `auth.sendCode` با پروفایل انتخاب‌شده و hash/length واقعی پاسخ.
+4. `app` یا `SetUpEmailRequired` → نمونه‌ی واقعی `Api.EmailVerifyPurposeLoginSetup` با hash همان پاسخ → `account.sendVerifyEmailCode`. بین پاسخ app و ایمیل RPC دیگری قرار نمی‌گیرد.
+5. `account.verifyEmail` با `Api.EmailVerificationCode` و طول `account.SentEmailCode.length`.
+6. پاسخ `emailVerifiedLogin.sentCode` به همان حالت ورود می‌رود. اگر خالی باشد، یک `sendCode` تازه؛ نه `signIn` با کد خالی.
+7. نوع نهایی: `sms`، `email_code`، `app`، `call` و `missedCall` با prompt مربوط و `type.length`. `manual_code` fallback آخر است.
+8. `auth.signIn({ phoneNumber, phoneCodeHash, phoneCode })`.
+9. `SESSION_PASSWORD_NEEDED` وضعیت `۲FA` و توقف است؛ طبق بریف نهایی SRP انجام نمی‌شود.
+10. پس از موفقیت، session تازه ذخیره می‌شود. `account.changeAuthorizationSettings({ hash, confirmed: true })` فقط در صورت وجود hash عددی واقعی نشست در پاسخ انجام می‌شود؛ auth-key hash جایگزین آن نمی‌شود.
 
-برای اکانت دارای login email، `--reset-login-email` ابتدا `account.Password.loginEmailPattern` را می‌خواند؛ فقط در صورت وجود آن `auth.resetLoginEmail` و سپس `auth.sendCode` تازه اجرا می‌شود. این حساب طبق گفته‌ی شما login email ندارد؛ پس این flag لازم نیست. `EMAIL_INVALID` حداکثر سه آدرس، `PHONE_HASH_EXPIRED` فقط یک `sendCode` تازه و `FLOOD_WAIT_X` فقط یک صبر دارد. `SESSION_PASSWORD_NEEDED` به SRP و سایر خطاها به `manual_code` می‌روند.
+## خطاها و محدودیت تلاش
 
-### نکته بسیار مهم درباره ترتیب ایمیل و SMS
+- `PHONE_HASH_EXPIRED`: ابتدا ایمیل الگویی از دامنه‌ی env؛ فقط در صورت نیاز یک `sendCode` تازه.
+- `EMAIL_INVALID` / `EMAIL_NOT_ALLOWED`: ایمیل بعدی؛ حداکثر سه آدرس.
+- `TASK_ALREADY_EXISTS`: ۳۰ ثانیه و یک تلاش کنترل‌شده.
+- `FLOOD_WAIT_X`: X ثانیه و فقط یک تلاش کنترل‌شده برای هر بخش.
+- `SEND_CODE_UNAVAILABLE`: fallback امن؛ اگر hash وجود نداشته باشد `signIn` نامعتبر ارسال نمی‌شود.
+- هیچ retry با همان `sendVerifyEmailCode` و همان ورودی انجام نمی‌شود.
+- `PHONE_CODE_INVALID` در `--probe-invalid-code` یعنی hash برای signIn شناخته شده؛ نه تضمین معتبر بودن آن برای متد account.
 
-در شاخه‌ی app، `account.verifyEmail` فقط نتیجه‌ی واقعی سرور را پردازش می‌کند: اگر `emailVerifiedLogin` با `sentCode` تازه بیاید، همان ادامه می‌یابد و نوع کانال تضمین نمی‌شود. در مسیر جداگانه‌ی `type=email_code`، تأیید کد با `auth.signIn(emailVerification=...)` معمولاً **ورود را کامل می‌کند** و دیگر درخواست SMS اضافه‌ای انجام نمی‌شود.
+## reset اختیاری و خطرناک
 
-اگر session از قبل وارد شده باشد، هیچ کدی نمی‌فرستد. برای اجرای تشخیصی جداگانه یک نام session تازه انتخاب کنید:
-
-```env
-TELEGRAM_SESSION_FILE=test-2.session
+```bash
+TELEGRAM_SESSION_FILE=authorized.session node src/cli.js --reset-sessions
 ```
 
-بعد از ورود موفق، این session یک نشست واقعی در حساب شماست. آن را مثل رمز عبور نگه دارید، در Telegram > Settings > Devices نشست‌های ناشناس را بررسی کنید و در صورت نیاز نشست را از خود تلگرام لغو کنید.
+پیش‌فرض خاموش و نیازمند session واردشده و عبارت تأیید `RESET ALL SESSIONS` است. ابتدا `account.getAuthorizations`، سپس reset غیرجاری‌ها و در آخر current، سپس client تازه با `StringSession` خالی و auth key جدید. **همه‌ی نشست‌ها باطل می‌شوند و مالک اکانت باید دوباره وارد شود.** session جدید فقط پس از signIn موفق ذخیره می‌شود. در unauthorized، وضعیت `manual_code_required` ثبت و بدون hash معتبر `signIn` ارسال نمی‌شود.
 
-## خواندن نتیجه
+## لاگ و امنیت
 
-گزارش JSONL در `logs/` با دسترسی محدود ساخته می‌شود.
+- `logs/*.jsonl`: مراحل و خطاهای ماسک‌شده.
+- `logs/*.rpc.jsonl`: request/response ساختاری، timestamp، duration، DC و fingerprint کلید.
+- `phoneCodeHash` با طول و SHA-256 کوتاه، ایمیل ماسک‌شده، کد/رمز/session/API HASH حذف‌شده.
+- `.runtime/cooldown`: فقط timestamp و نام فایل hash‌شده، نه شماره‌ی خام.
 
-| مقدار | معنی |
-|---|---|
-| `type=sms` | سرور ارسال SMS را تأیید کرده؛ تحویل توسط اپراتور هنوز تضمین نیست |
-| `type=app` | کد به چت سرویس Telegram در نشست‌های دیگر رفته؛ ابزار پرامپت دستی آن را باز می‌کند، نه SMS |
-| `type=email_setup_required` | تلگرام راه‌اندازی ایمیل را اجباری کرده |
-| `type=email_code` | کد به ایمیل تنظیم‌شده رفته |
-| `next_type=sms` | تنها حالتی که اسکریپت پس از timeout مجاز به resend برای SMS است |
-| `type=firebase_sms` | مسیر اپ رسمی موبایل؛ اسکریپت توکن یکپارچگی جعل نمی‌کند |
-| `type=fragment_sms` | کد در Fragment است، نه پیامک اپراتور |
-| `result=payment_required` | سرور پرداخت خواسته؛ اسکریپت متوقف می‌شود |
+## اعتبارسنجی
 
-خطاهای `FLOOD_WAIT_*`، `PHONE_NUMBER_FLOOD`، `SMS_CODE_CREATE_FAILED`، `SEND_CODE_UNAVAILABLE`، `PHONE_CODE_EXPIRED`، `PHONE_HASH_EXPIRED` و خطاهای ایمیل به فارسی توضیح داده می‌شوند. شاخه‌ی app بعد از خطای ایمیل مستقیم به کد دستی می‌رود؛ retry یا تغییر client/connection ندارد.
-
-هر RPC با کلاس کامل request/response، خطا و stack، زمان شروع/پایان و میلی‌ثانیه، DC قبل/بعد و fingerprint کلید اتصال در `logs/*.rpc.jsonl` ذخیره می‌شود. `PHONE_MIGRATE` با جزئیات خطا ثبت می‌شود و مهاجرت را خود teleproto انجام می‌دهد. لاگ عمومی در `logs/*.jsonl` باقی می‌ماند. hash خام، کد، ایمیل کامل، API HASH، رمز و session ثبت نمی‌شوند؛ hash با نوع، طول، fingerprint SHA-256 و چهار کاراکتر ابتدا/انتها توصیف می‌شود.
-
-## تست بدون شماره واقعی
-
-```sh
+```bash
 npm test
 npm run check
+node --check src/config.js
 ```
 
-۳۷ تست با constructor واقعی teleproto و client ساختگی اجرا می‌شوند: تشخیص نوع پاسخ، state، حذف اسرار از لاگ، ساخت درخواست ایمیل، جلوگیری از resend زودهنگام/غیرمجاز، ادامه app/SMS با signIn، شاخه‌ی app→verifyEmail→emailVerifiedLogin، fallback خطای ایمیل، کد نامعتبر/منقضی و هدایت 2FA به SRP. هیچ اتصال واقعی در تست برقرار نمی‌شود.
-
-## منابع رسمی
-
-- <https://core.telegram.org/api/auth>
-- <https://core.telegram.org/method/auth.sendCode>
-- <https://core.telegram.org/method/auth.resendCode>
-- <https://core.telegram.org/method/account.sendVerifyEmailCode>
-- <https://core.telegram.org/method/auth.signIn>
-- درخواست دسترسی SMS برای اپ‌های شخص ثالث واجد شرایط: `sms@telegram.org` با موضوع `#enableSMS`
+تست‌ها شامل constructor/serializer واقعی teleproto، پروفایل‌ها، `has_email`، app/setup، `verifyEmail`، sms/email/call/app، hash خالی، خطاها، cooldown و reset هستند. این تست‌ها رفتار سرور یا رسیدن به `emailVerifiedLogin` واقعی را تضمین نمی‌کنند؛ برای معیار پذیرش باید اجرای واقعی اکانت خودتان و لاگ آن بررسی شود.

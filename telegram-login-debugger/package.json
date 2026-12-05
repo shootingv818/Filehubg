@@ -10,7 +10,7 @@
   "scripts": {
     "start": "node src/cli.js",
     "test": "node --test test/*.test.js",
-    "check": "node --check src/cli.js && node --check src/workflow.js && node --check src/protocol.js"
+    "check": "node --check src/cli.js && node --check src/workflow.js && node --check src/protocol.js && node --check src/config.js"
   },
   "dependencies": {
     "dotenv": "^17.2.3",

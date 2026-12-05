@@ -132,6 +132,7 @@ export function decideNextAction(sent) {
       ? { action: 'wait', reason: `روش بعدی SMS است؛ ${sent.timeout} ثانیه صبر لازم است.` }
       : { action: 'resend_sms', reason: 'تلگرام SMS را به‌عنوان روش بعدی اعلام کرده است.' };
   }
+  if (['call', 'missed_call'].includes(sent.type)) return { action: sent.type, reason: 'رقم‌های آخر شماره‌ی تماس‌گیرنده را وارد کنید.' };
   if (sent.type === 'app') {
     return { action: 'manual_code', reason: 'کد داخل تلگرام را دریافت کنید؛ هیچ resend بدون next_type=sms انجام نمی‌شود.' };
   }
