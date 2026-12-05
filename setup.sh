@@ -67,6 +67,17 @@ EOF
 ln -sf /etc/nginx/sites-available/filehub /etc/nginx/sites-enabled/filehub
 rm -f /etc/nginx/sites-enabled/default
 nginx -t
+
+echo "==> آزادسازی پورت 80 در صورت اشغال..."
+if ss -lptn 2>/dev/null | grep -q ':80 '; then
+  PID="$(ss -lptn 2>/dev/null | grep ':80 ' | head -n1 | grep -oP 'pid=\K[0-9]+' || true)"
+  if [ -n "$PID" ] && [ "$PID" != "$$" ]; then
+    echo "پورت 80 توسط PID $PID اشغال شده و متوقف می‌شود..."
+    kill "$PID" 2>/dev/null || true
+    sleep 1
+  fi
+fi
+
 systemctl enable nginx >/dev/null 2>&1 || true
 systemctl restart nginx || systemctl start nginx || true
 
