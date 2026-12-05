@@ -143,12 +143,20 @@ export class LoginDebugger {
   }
   async prepareAndSend(state) {
     try {
-      const password = await this.rpc('account.getPassword', new Api.account.GetPassword());
-      this.logger.info('وضعیت account.getPassword', { hasPassword: Boolean(password.hasPassword), loginEmailPattern: password.loginEmailPattern || null });
-      if (password.loginEmailPattern) {
-        state.stopped = true;
-        this.logger.warn('has_email؛ اکانت دارای loginEmail است و هیچ تلاش دیگری انجام نمی‌شود.');
-        return state;
+      let password = null;
+      try {
+        password = await this.rpc('account.getPassword', new Api.account.GetPassword());
+      } catch (error) {
+        if (!['AUTH_KEY_UNREGISTERED', 'UNAUTHORIZED'].includes(error?.errorMessage)) throw error;
+        this.logger.warn('getPassword در نشست احرازنشده پاسخ unauthorized داد؛ sendCode مستقل ادامه می‌یابد.', { error: errorDetails(error), passwordProbe: 'unauthorized' });
+      }
+      if (password) {
+        this.logger.info('وضعیت account.getPassword', { hasPassword: Boolean(password.hasPassword), loginEmailPattern: password.loginEmailPattern || null });
+        if (password.loginEmailPattern) {
+          state.stopped = true;
+          this.logger.warn('has_email؛ اکانت دارای loginEmail است و هیچ تلاش دیگری انجام نمی‌شود.');
+          return state;
+        }
       }
       await this.sendCode(state, 1);
       if (this.sendCodeVariants && state.sent?.type === 'app') {

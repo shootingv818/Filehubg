@@ -18,7 +18,7 @@ const project = path.resolve(root, '..');
 dotenv.config({ path: path.join(project, '.env'), quiet: true });
 const runtime = path.join(project, '.runtime');
 fs.mkdirSync(runtime, { recursive: true, mode: 0o700 });
-const sessionName = (process.env.TELEGRAM_SESSION_FILE || 'telegram.session').replace(/[^a-zA-Z0-9._-]/g, '');
+const sessionName = (process.env.TELEGRAM_SESSION_FILE || 'login.session').replace(/[^a-zA-Z0-9._-]/g, '');
 const sessionPath = path.join(runtime, sessionName);
 const logger = new SafeLogger(path.join(project, 'logs'));
 TeleprotoLogger.prototype.debug = () => {};

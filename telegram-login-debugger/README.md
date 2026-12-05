@@ -14,7 +14,7 @@ chmod 600 .env
 - `TELEGRAM_LOGIN_EMAIL`: ایمیل خودتان؛ دیگر در هر تلاش پرسیده نمی‌شود و ماسک می‌شود.
 - `TELEGRAM_EMAIL_DOMAIN`: دامنه‌ی شما برای ساخت `t{phone}@domain` پس از `PHONE_HASH_EXPIRED` یا رد ایمیل.
 - `TELEGRAM_LOGIN_COOLDOWN_MINUTES=5`: cooldown بین اجراهای همان شماره.
-- `TELEGRAM_SESSION_FILE=telegram.session`: نام خصوصی session در `.runtime`.
+- `TELEGRAM_SESSION_FILE=login.session`: نام خصوصی session در `.runtime`. پیش‌فرض جدید برای شروع بدون نشست، session قبلی را پاک نمی‌کند و آن را بارگیری نمی‌کند.
 - `TELEGRAM_APP_EMAIL=true`: مسیر ایمیل در پاسخ app.
 
 ## اجرا
@@ -37,7 +37,7 @@ node src/cli.js --official-profile=android --probe-invalid-code
 
 ## جریان
 
-1. `account.getPassword()` و لاگ `hasPassword`/`loginEmailPattern`.
+1. `account.getPassword()` و لاگ `hasPassword`/`loginEmailPattern`؛ اگر نشست احرازنشده با `AUTH_KEY_UNREGISTERED`/`UNAUTHORIZED` جواب داد، این probe متوقف نمی‌شود و `auth.sendCode` مستقل اجرا می‌شود. `has_email` فقط با `loginEmailPattern` واقعی توقف ایجاد می‌کند.
 2. اگر `loginEmailPattern` موجود باشد: وضعیت `has_email` و توقف، بدون تلاش دیگر.
 3. `auth.sendCode` با پروفایل انتخاب‌شده و hash/length واقعی پاسخ.
 4. `app` یا `SetUpEmailRequired` → نمونه‌ی واقعی `Api.EmailVerifyPurposeLoginSetup` با hash همان پاسخ → `account.sendVerifyEmailCode`. بین پاسخ app و ایمیل RPC دیگری قرار نمی‌گیرد.

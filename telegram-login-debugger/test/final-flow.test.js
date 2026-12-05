@@ -59,6 +59,23 @@ test('has_email قبل از sendCode متوقف می‌شود', async () => {
   assert.ok(h.logs.some((x) => x.step.startsWith('has_email')));
 });
 
+test('AUTH_KEY_UNREGISTERED در getPassword مانع sendCode نیست و hash واقعی پاسخ ادامه می‌دهد', async () => {
+  for (const code of ['AUTH_KEY_UNREGISTERED', 'UNAUTHORIZED']) {
+    const h = harness(async (r) => {
+      h.requests.push(r);
+      if (r instanceof Api.account.GetPassword) throw error(code, { code: 401 });
+      if (r instanceof Api.auth.SendCode) return sms();
+      if (r instanceof Api.auth.SignIn) return authResult(123);
+      if (r instanceof Api.account.ChangeAuthorizationSettings) return { className: 'BoolTrue' };
+    });
+    const result = await h.flow.sendInitialCode(phone);
+    assert.equal(result.user.id, 1);
+    assert.deepEqual(h.requests.map((r) => r.className), ['account.GetPassword', 'auth.SendCode', 'auth.SignIn', 'account.ChangeAuthorizationSettings']);
+    assert.equal(h.prompts[0].channel, 'sms');
+    assert.ok(h.logs.some((entry) => entry.data?.passwordProbe === 'unauthorized'));
+  }
+});
+
 test('SetUpEmailRequired: verifyEmail سپس sms، طول از type.length و changeAuthorizationSettings با hash واقعی', async () => {
   const h = harness(async (r) => {
     h.requests.push(r);
