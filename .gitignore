@@ -1,0 +1,6 @@
+uploads/
+data/
+node_modules/
+*.log
+.DS_Store
+*.tar.gz

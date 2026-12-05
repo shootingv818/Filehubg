@@ -1,0 +1,16 @@
+{
+  "name": "filehub-personal-panel",
+  "version": "1.0.0",
+  "description": "سرویس آپلود مستقیم فایل با شمارنده کلیک لینک",
+  "main": "server.js",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "dependencies": {
+    "cookie-parser": "^1.4.7",
+    "express": "^4.21.2",
+    "multer": "^2.0.1"
+  }
+}

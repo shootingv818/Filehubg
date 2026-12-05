@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#080719" />
+  <title>FileHub | پنل شخصی</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body class="dashboard-body">
+  <svg class="svg-defs" xmlns="http://www.w3.org/2000/svg"><use href="/icons.svg#i-cloud"/></svg>
+  <div class="background"><i class="wave wave-one"></i><i class="wave wave-two"></i><i class="glow"></i></div>
+
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="FileHub">
+      <span class="brand-mark"><svg><use href="/icons.svg#i-cloud"/></svg></span>
+      <span>File<span>Hub</span></span>
+    </a>
+    <nav class="topnav" aria-label="بخش‌های پنل">
+      <a href="#dashboard" class="nav-item active" data-section="dashboard"><svg><use href="/icons.svg#i-home"/></svg><span>داشبورد</span></a>
+      <a href="#files" class="nav-item" data-section="files"><svg><use href="/icons.svg#i-link"/></svg><span>لینک‌های من</span></a>
+      <a href="#logs" class="nav-item" data-section="logs"><svg><use href="/icons.svg#i-clock"/></svg><span>تاریخچه آپلودها</span></a>
+    </nav>
+    <div class="live-status"><i></i><span>پنل شخصی</span></div>
+  </header>
+
+  <main class="dashboard">
+    <section id="dashboard" class="section-anchor">
+      <div class="upload-zone" id="dropZone" tabindex="0" role="button" aria-label="انتخاب یا رها کردن فایل">
+        <input type="file" id="fileInput" hidden />
+        <div class="upload-icon"><svg><use href="/icons.svg#i-cloud"/></svg></div>
+        <h1>فایل خود را اینجا بکشید و رها کنید</h1>
+        <p>یا برای انتخاب فایل کلیک کنید</p>
+        <button class="button primary" id="pickBtn" type="button"><svg><use href="/icons.svg#i-folder"/></svg>انتخاب فایل</button>
+        <div class="upload-progress" id="progress" hidden>
+          <div><span id="progressName"></span><b id="progressText">۰٪</b></div>
+          <span class="progress-track"><i id="progressBar"></i></span>
+        </div>
+      </div>
+      <div class="upload-result" id="uploadResult" hidden>
+        <span class="success-icon"><svg><use href="/icons.svg#i-check"/></svg></span>
+        <div><b>فایل با موفقیت آپلود شد</b><a id="resultLink" target="_blank" rel="noopener"></a></div>
+        <button class="icon-button" id="copyResult" title="کپی لینک"><svg><use href="/icons.svg#i-copy"/></svg></button>
+        <button class="close-button" id="closeResult" aria-label="بستن"><svg><use href="/icons.svg#i-close"/></svg></button>
+      </div>
+    </section>
+
+    <section class="metrics" aria-label="آمار لینک‌ها">
+      <article class="metric-card purple">
+        <div class="metric-copy"><span class="metric-icon"><svg><use href="/icons.svg#i-cursor"/></svg></span><div><strong id="downloadRate">۰٪</strong><p>نرخ دانلود از بازدیدها</p></div></div>
+        <div class="metric-side"><span class="delta"><b id="todayLogs">۰</b> رویداد امروز</span><canvas id="clickChart" aria-label="نمودار کلیک ۱۴ روز اخیر"></canvas></div>
+      </article>
+      <article class="metric-card blue">
+        <div class="metric-copy"><span class="metric-icon"><svg><use href="/icons.svg#i-link"/></svg></span><div><strong id="activeLinks">۰</strong><p>لینک‌های آپلود فعال</p></div></div>
+        <div class="metric-side"><span class="delta"><b id="totalFiles">۰</b> فایل ذخیره شده</span><canvas id="uploadChart" aria-label="نمودار آپلود ۱۴ روز اخیر"></canvas></div>
+      </article>
+    </section>
+
+    <section class="panel files-panel" id="files">
+      <div class="panel-heading"><div><svg><use href="/icons.svg#i-chart"/></svg><h2>آمار و لاگ‌های آپلود</h2></div><button class="button subtle" id="goLogs"><svg><use href="/icons.svg#i-arrow"/></svg>مشاهده همه لاگ‌ها</button></div>
+      <div class="table-scroll">
+        <table class="files-table">
+          <thead><tr><th>وضعیت</th><th>تعداد کلیک</th><th>لینک</th><th>نام فایل</th><th>تاریخ و زمان</th><th>عملیات</th></tr></thead>
+          <tbody id="filesBody"><tr><td colspan="6" class="empty">در حال دریافت اطلاعات...</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel logs-panel" id="logs">
+      <div class="panel-heading"><div><svg><use href="/icons.svg#i-clock"/></svg><h2>تاریخچه کامل بازدیدها</h2><span class="count-badge" id="logCount">۰</span></div><button class="button subtle" id="refreshLogs"><svg><use href="/icons.svg#i-refresh"/></svg>به‌روزرسانی</button></div>
+      <div class="log-filters"><select id="eventFilter" aria-label="نوع رویداد"><option value="">همه رویدادها</option><option>مشاهده لینک</option><option>دانلود</option><option>مشاهده فایل</option><option>آپلود</option></select><select id="fileFilter" aria-label="انتخاب فایل"><option value="">همه فایل‌ها</option></select><p>برای مشاهده جزئیات دستگاه روی هر ردیف بزنید</p></div>
+      <div class="table-scroll"><table class="logs-table"><thead><tr><th>زمان</th><th>رویداد</th><th>فایل</th><th>دستگاه</th><th>آی‌پی</th></tr></thead><tbody id="logsBody"><tr><td colspan="5" class="empty">هنوز رویدادی ثبت نشده است.</td></tr></tbody></table></div>
+    </section>
+  </main>
+
+  <dialog id="logDialog" class="log-dialog">
+    <div class="dialog-head"><div><svg><use href="/icons.svg#i-mobile"/></svg><h2>مشخصات کامل بازدید</h2></div><button class="close-button" id="closeDialog"><svg><use href="/icons.svg#i-close"/></svg></button></div>
+    <div id="logDetails" class="log-details"></div>
+  </dialog>
+  <dialog id="authDialog" class="auth-dialog"><form id="authForm"><svg><use href="/icons.svg#i-cloud"/></svg><h2>ورود به FileHub</h2><p>کلید پنل شخصی را وارد کنید</p><input type="password" id="panelKey" dir="ltr" autocomplete="current-password" placeholder="PANEL_KEY" required /><button class="button primary">ورود به پنل</button></form></dialog>
+  <div class="toast" id="toast" role="status"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
