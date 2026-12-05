@@ -126,6 +126,7 @@ async function main() {
       password: () => secret('رمز دو مرحله‌ای تلگرام (پنهان): '),
     },
     onAction: saveSession,
+    appEmailEnabled: !process.argv.includes('--no-app-email') && process.env.TELEGRAM_APP_EMAIL !== 'false',
   });
   await flow.sendInitialCode(phone);
   await saveSession();

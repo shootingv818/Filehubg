@@ -35,6 +35,10 @@ export function createRequests(state) {
   return {
     purpose: () => new Api.EmailVerifyPurposeLoginSetup({ phoneNumber: state.phone, phoneCodeHash: requireHash(state) }),
     emailCode: (email) => new Api.account.SendVerifyEmailCode({ email, purpose: createRequests(state).purpose() }),
+    verifyEmailSetup: (code) => new Api.account.VerifyEmail({
+      purpose: createRequests(state).purpose(),
+      verification: new Api.EmailVerificationCode({ code: normalizeCode(code) }),
+    }),
     verifyEmail: (code) => new Api.auth.SignIn({
       phoneNumber: state.phone,
       phoneCodeHash: requireHash(state),
@@ -72,7 +76,7 @@ export function authorizationFrom(result) {
 }
 
 export class LoginDebugger {
-  constructor({ client, apiId, apiHash, logger, prompt, wait = defaultWait, now = Date.now, onAction = () => {} }) {
+  constructor({ client, apiId, apiHash, logger, prompt, wait = defaultWait, now = Date.now, onAction = () => {}, appEmailEnabled = true }) {
     this.client = client;
     this.apiId = apiId;
     this.apiHash = apiHash;
@@ -81,6 +85,7 @@ export class LoginDebugger {
     this.wait = wait;
     this.now = now;
     this.onAction = onAction;
+    this.appEmailEnabled = appEmailEnabled;
     this.promptTimeoutMs = 240_000;
     this.maxCodeAttempts = 5;
     this.maxRestarts = 1;
@@ -117,6 +122,7 @@ export class LoginDebugger {
     if (['wait', 'resend_sms'].includes(decision.action)) return this.resend(state);
     if (decision.action === 'setup_email') return this.setupEmail(state);
     if (decision.action === 'email_code') return this.emailSignIn(state);
+    if (decision.action === 'manual_code' && sent.type === 'app' && this.appEmailEnabled) return this.appEmailSetup(state);
     if (decision.action === 'manual_code') return this.manualSignIn(state);
     return sent;
   }
@@ -131,6 +137,29 @@ export class LoginDebugger {
     this.logger.info('auth.resendCode', { request: 'auth.ResendCode', allowedBy: 'next_type=sms' });
     const response = await this.client.invoke(createRequests(state).resend(this.now()));
     return this.handleResponse(state, response);
+  }
+
+  async appEmailSetup(state) {
+    const requests = createRequests(state);
+    try {
+      this.logger.info('شاخه app -> راه‌اندازی ایمیل', { strategy: 'app_email', request: 'account.sendVerifyEmailCode' });
+      const email = await this.prompt.email();
+      const sentEmail = await this.client.invoke(requests.emailCode(email));
+      const codeLength = sentEmail.length;
+      if (!Number.isInteger(codeLength)) throw new Error('طول کد ایمیل در پاسخ تلگرام موجود نیست.');
+      this.logger.info('کد راه‌اندازی ایمیل ارسال شد', { strategy: 'app_email', emailPattern: sentEmail.emailPattern, codeLength });
+      const code = await this.prompt.emailCode({ length: codeLength, timeoutMs: this.promptTimeoutMs });
+      this.logger.info('تأیید راه‌اندازی ایمیل', { strategy: 'app_email', request: 'account.verifyEmail', codeLength });
+      const verified = await this.client.invoke(requests.verifyEmailSetup(validateCode(code, codeLength)));
+      if (!(verified instanceof Api.account.EmailVerifiedLogin)) {
+        throw new Error(`پاسخ account.verifyEmail از نوع emailVerifiedLogin نبود: ${constructorName(verified)}`);
+      }
+      this.logger.info('پاسخ emailVerifiedLogin دریافت شد', { strategy: 'app_email', result: 'emailVerifiedLogin' });
+      return await this.handleResponse(state, verified.sentCode);
+    } catch (error) {
+      this.logger.warn('شاخه ایمیل app ناموفق؛ بازگشت به کد داخل تلگرام', { strategy: 'app_email', ...describeError(error) });
+      return this.manualSignIn(state);
+    }
   }
 
   async setupEmail(state) {

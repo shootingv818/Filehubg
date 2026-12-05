@@ -169,6 +169,83 @@ test('SESSION_PASSWORD_NEEDED به SRP کتابخانه می‌رود', async ()
   assert.equal(srpCalls, 1);
 });
 
+test('app -> email setup -> emailVerifiedLogin(sms) با hash جدید ادامه می‌یابد', async () => {
+  const requests = [];
+  const prompts = [];
+  const freshHash = 'fresh-hash-from-email-verified-login';
+  const client = { invoke: async (request) => {
+    requests.push(request);
+    if (request instanceof Api.auth.SendCode) return response(new Api.auth.SentCodeTypeApp({ length: 5 }));
+    if (request instanceof Api.account.SendVerifyEmailCode) return new Api.account.SentEmailCode({ emailPattern: 'p•••@example.com', length: 6 });
+    if (request instanceof Api.account.VerifyEmail) return new Api.account.EmailVerifiedLogin({
+      sentCode: new Api.auth.SentCode({ type: new Api.auth.SentCodeTypeSms({ length: 4 }), phoneCodeHash: freshHash }),
+    });
+    if (request instanceof Api.auth.SignIn) return new Api.auth.Authorization({ user: new Api.User({ id: 1, firstName: 'Test' }) });
+    throw new Error(`درخواست غیرمنتظره: ${request.className}`);
+  } };
+  const flow = new LoginDebugger({
+    client, apiId: 1, apiHash: 'a'.repeat(32),
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+    prompt: {
+      email: async () => 'person@example.com',
+      emailCode: async (options) => { prompts.push(options); return '۱۲-۳۴۵۶'; },
+      code: async (options) => { prompts.push(options); return '۱۲-۳۴'; },
+    },
+  });
+  const state = await flow.sendInitialCode(phone);
+  assert.ok(requests[1] instanceof Api.account.SendVerifyEmailCode);
+  assert.equal(requests[1].purpose.phoneCodeHash, hash);
+  assert.ok(requests[2] instanceof Api.account.VerifyEmail);
+  assert.equal(requests[2].purpose.phoneCodeHash, hash);
+  assert.equal(requests[2].verification.code, '123456');
+  assert.ok(requests[3] instanceof Api.auth.SignIn);
+  assert.equal(requests[3].phoneCodeHash, freshHash);
+  assert.equal(requests[3].phoneCode, '1234');
+  assert.equal(state.sent.type, 'sms');
+  assert.equal(state.completed, true);
+  assert.deepEqual(prompts.map((item) => item.length), [6, 4]);
+  assert.equal(JSON.stringify(requests.map((item) => item.className)).includes('auth.ResendCode'), false);
+});
+
+test('خطای sendVerifyEmailCode لاگ امن می‌شود و app به manual_code برمی‌گردد', async () => {
+  const logs = [];
+  let manualPrompts = 0;
+  const client = { invoke: async (request) => {
+    if (request instanceof Api.auth.SendCode) return response(new Api.auth.SentCodeTypeApp({ length: 5 }));
+    if (request instanceof Api.account.SendVerifyEmailCode) throw Object.assign(new Error('not allowed'), { errorMessage: 'EMAIL_NOT_ALLOWED' });
+    if (request instanceof Api.auth.SignIn) return new Api.auth.Authorization({ user: new Api.User({ id: 1, firstName: 'Test' }) });
+    throw new Error(`درخواست غیرمنتظره: ${request.className}`);
+  } };
+  const flow = new LoginDebugger({
+    client, apiId: 1, apiHash: 'a'.repeat(32),
+    logger: { info: () => {}, warn: (step, data) => logs.push({ step, data }), error: () => {} },
+    prompt: {
+      email: async () => 'person@example.com',
+      code: async (options) => { manualPrompts += 1; assert.equal(options.channel, 'app'); return '12345'; },
+    },
+  });
+  await flow.sendInitialCode(phone);
+  assert.equal(manualPrompts, 1);
+  assert.ok(logs.some((entry) => entry.step.includes('بازگشت') && entry.data.code === 'EMAIL_NOT_ALLOWED'));
+});
+
+test('appEmailEnabled=false شاخه ایمیل را کاملاً حذف می‌کند', async () => {
+  const methods = [];
+  const client = { invoke: async (request) => {
+    methods.push(request.className);
+    if (request instanceof Api.auth.SendCode) return response(new Api.auth.SentCodeTypeApp({ length: 5 }));
+    return new Api.auth.Authorization({ user: new Api.User({ id: 1, firstName: 'Test' }) });
+  } };
+  const flow = new LoginDebugger({
+    client, apiId: 1, apiHash: 'a'.repeat(32),
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+    prompt: { code: async () => '12345' },
+    appEmailEnabled: false,
+  });
+  await flow.sendInitialCode(phone);
+  assert.deepEqual(methods, ['auth.SendCode', 'auth.SignIn']);
+});
+
 test('در ایمیل setup ورودی‌ها به API می‌رسند ولی در logger نوشته نمی‌شوند', async () => {
   const requests = [];
   const logs = [];

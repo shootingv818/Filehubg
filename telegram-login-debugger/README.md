@@ -46,11 +46,13 @@ TELEGRAM_API_HASH=your_private_32_character_hash
 npm start
 # یا:
 node src/cli.js
+# خاموش‌کردن فقط شاخه‌ی ایمیلِ app:
+node src/cli.js --no-app-email
 ```
 
 1. شماره را بین‌المللی وارد کنید؛ مثلاً `+989121234567`.
 2. ابزار `auth.sendCode` را صدا می‌زند و نوع واقعی `type` و `next_type` و `timeout` را نمایش می‌دهد.
-3. اگر پاسخ `app` باشد، دیگر متوقف نمی‌شود: پرامپت کد داخل تلگرام با همان `type.length` و مهلت ۲۴۰ ثانیه باز می‌شود و کد با حفظ `phone_code_hash` به `auth.signIn` می‌رود.
+3. اگر پاسخ `app` باشد، شاخه‌ی پیش‌فرض ایمیل اجرا می‌شود: ایمیل خودتان را می‌گیرد و `account.sendVerifyEmailCode` با `EmailVerifyPurposeLoginSetup` صدا می‌زند، سپس کد را با طول اعلام‌شده می‌خواند و `account.verifyEmail` را اجرا می‌کند. پاسخ `emailVerifiedLogin.sentCode` با همان hash و type جدید به جریان برمی‌گردد. اگر ایمیل خطا بدهد، خطای امن ثبت و `manual_code` آخرین fallback می‌شود.
 4. اگر سرور `email_setup_required` بدهد، ایمیل خودتان و سپس کد ایمیل را می‌گیرد؛ با `account.sendVerifyEmailCode` و `EmailVerifyPurposeLoginSetup` و در نهایت `auth.signIn(emailVerification=...)`.
 5. اگر کد از قبل به ایمیل تنظیم‌شده رفته باشد، فقط کد ایمیل را می‌گیرد.
 6. اگر سرور `next_type=sms` بدهد، تا پایان `timeout` صبر می‌کند و سپس فقط یک `auth.resendCode` می‌زند. در غیر این صورت resend انجام نمی‌شود. پاسخ `type=sms` نیز پرامپت کد SMS را باز می‌کند.
@@ -60,7 +62,7 @@ node src/cli.js
 
 ### نکته بسیار مهم درباره ترتیب ایمیل و SMS
 
-تأیید کد ایمیل با `auth.signIn` معمولاً **ورود را کامل می‌کند**. پس از آن دیگر جریان انتظار کدی وجود ندارد که بتوان برایش `resendCode` زد. بنابراین ادعای «اول اجبار ایمیل، بعد همان session حتماً SMS» از نظر پروتکل درست نیست. ابزار اگر تلگرام ایمیل را اجباری کند، ایمیل را کامل و نتیجه را گزارش می‌کند؛ برای بررسی مجدد کانال باید بعداً با session آزمایشی تازه شروع کنید، نه اینکه درخواست‌های پی‌در‌پی بسازد.
+در شاخه‌ی app، `account.verifyEmail` فقط نتیجه‌ی واقعی سرور را پردازش می‌کند: اگر `emailVerifiedLogin` با `sentCode` تازه بیاید، همان ادامه می‌یابد و نوع کانال تضمین نمی‌شود. در مسیر جداگانه‌ی `type=email_code`، تأیید کد با `auth.signIn(emailVerification=...)` معمولاً **ورود را کامل می‌کند** و دیگر درخواست SMS اضافه‌ای انجام نمی‌شود.
 
 اگر session از قبل وارد شده باشد، هیچ کدی نمی‌فرستد. برای اجرای تشخیصی جداگانه یک نام session تازه انتخاب کنید:
 
@@ -94,7 +96,7 @@ npm test
 npm run check
 ```
 
-۲۱ تست با constructor واقعی teleproto و client ساختگی اجرا می‌شوند: تشخیص نوع پاسخ، state، حذف اسرار از لاگ، ساخت درخواست ایمیل، جلوگیری از resend زودهنگام/غیرمجاز، ادامه app/SMS با signIn، کد نامعتبر/منقضی و هدایت 2FA به SRP. هیچ اتصال واقعی در تست برقرار نمی‌شود.
+۲۴ تست با constructor واقعی teleproto و client ساختگی اجرا می‌شوند: تشخیص نوع پاسخ، state، حذف اسرار از لاگ، ساخت درخواست ایمیل، جلوگیری از resend زودهنگام/غیرمجاز، ادامه app/SMS با signIn، شاخه‌ی app→verifyEmail→emailVerifiedLogin، fallback خطای ایمیل، کد نامعتبر/منقضی و هدایت 2FA به SRP. هیچ اتصال واقعی در تست برقرار نمی‌شود.
 
 ## منابع رسمی
 
