@@ -10,8 +10,9 @@ APP_DIR="/var/www/filehub"
 PORT="3000"
 
 echo "==> به‌روزرسانی سیستم و نصب پیش‌نیازها..."
+export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
-apt-get install -y git curl nginx openssl ca-certificates
+apt-get install -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" git curl nginx openssl ca-certificates
 
 if ! command -v node >/dev/null 2>&1 || [ "$(node -v | cut -d. -f1 | tr -d v)" -lt 18 ]; then
   echo "==> نصب Node.js 20..."
