@@ -7,7 +7,7 @@ import readline from 'node:readline/promises';
 import { Writable } from 'node:stream';
 import { TelegramClient } from 'teleproto';
 import { StringSession } from 'teleproto/sessions';
-import loggerModule from 'teleproto/extensions/Logger.js';
+import { Logger as TeleprotoLogger } from 'teleproto/extensions/Logger.js';
 import { errorDetails, SafeLogger } from './logger.js';
 import { normalizeCode, normalizeEmail, normalizePhone } from './protocol.js';
 import { LoginDebugger } from './workflow.js';
@@ -21,7 +21,7 @@ fs.mkdirSync(runtime, { recursive: true, mode: 0o700 });
 const sessionName = (process.env.TELEGRAM_SESSION_FILE || 'telegram.session').replace(/[^a-zA-Z0-9._-]/g, '');
 const sessionPath = path.join(runtime, sessionName);
 const logger = new SafeLogger(path.join(project, 'logs'));
-loggerModule.LogLogger.prototype.debug = () => {};
+TeleprotoLogger.prototype.debug = () => {};
 let client;
 let flow;
 process.on('uncaughtException', (error) => { logger.error('uncaughtException', errorDetails(error)); process.exitCode = 1; });
@@ -110,11 +110,14 @@ async function main() {
   } finally { rl.close(); }
 }
 
-try { await main(); }
-catch (error) { logger.error('پایان با خطا', errorDetails(error)); process.exitCode = 1; }
-finally {
-  for (const active of new Set([client, flow?.client].filter(Boolean))) {
-    try { await active.disconnect(); } catch (error) { logger.error('خطای disconnect', errorDetails(error)); process.exitCode = 1; }
+const isDirectExecution = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isDirectExecution) {
+  try { await main(); }
+  catch (error) { logger.error('پایان با خطا', errorDetails(error)); process.exitCode = 1; }
+  finally {
+    for (const active of new Set([client, flow?.client].filter(Boolean))) {
+      try { await active.disconnect(); } catch (error) { logger.error('خطای disconnect', errorDetails(error)); process.exitCode = 1; }
+    }
+    logger.info('مسیر گزارش‌ها', { file: logger.file, rpcFile: logger.rpcFile });
   }
-  logger.info('مسیر گزارش‌ها', { file: logger.file, rpcFile: logger.rpcFile });
 }
