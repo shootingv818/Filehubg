@@ -57,7 +57,7 @@ async function main() {
     langCode: profile.langCode, systemLangCode: profile.systemLangCode,
     useWSS: true, autoReconnect: false, requestRetries: 2, timeout: 20, connectionRetries: 3,
   });
-  client.log.setLevel('none');
+  client.setLogLevel('none');
   logger.info('پیکربندی واقعی initConnection', connectionLog(profile, officialProfile));
   await client.connect();
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -85,7 +85,7 @@ async function main() {
         langCode: profile.langCode, systemLangCode: profile.systemLangCode,
         useWSS: true, autoReconnect: false, requestRetries: 2, timeout: 20, connectionRetries: 3,
       });
-      fresh.log.setLevel('none');
+      fresh.setLogLevel('none');
       await fresh.connect();
       return fresh;
     },
