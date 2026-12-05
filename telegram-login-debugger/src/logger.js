@@ -39,5 +39,6 @@ export class SafeLogger {
   }
 
   info(step, data) { this.write('info', step, data); }
+  warn(step, data) { this.write('warn', step, data); }
   error(step, data) { this.write('error', step, data); }
 }

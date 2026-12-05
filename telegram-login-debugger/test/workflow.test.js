@@ -246,6 +246,38 @@ test('appEmailEnabled=false شاخه ایمیل را کاملاً حذف می‌
   assert.deepEqual(methods, ['auth.SendCode', 'auth.SignIn']);
 });
 
+test('SafeLogger واقعی warn خطای ایمیل را ثبت می‌کند و fallback اجرا می‌شود', async () => {
+  const { mkdtemp, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { SafeLogger } = await import('../src/logger.js');
+  const directory = await mkdtemp(join(tmpdir(), 'telegram-login-log-'));
+  const events = [];
+  try {
+    const logger = new SafeLogger(directory, { consoleOutput: {
+      log: (line) => events.push(String(line)), error: (line) => events.push(String(line)),
+    } });
+    const flow = new LoginDebugger({
+      client: { invoke: async (request) => {
+        if (request instanceof Api.auth.SendCode) return response(new Api.auth.SentCodeTypeApp({ length: 5 }));
+        if (request instanceof Api.account.SendVerifyEmailCode) {
+          throw Object.assign(new Error('denied'), { errorMessage: 'EMAIL_NOT_ALLOWED' });
+        }
+        return new Api.auth.Authorization({ user: new Api.User({ id: 1, firstName: 'Test' }) });
+      } },
+      apiId: 1, apiHash: 'a'.repeat(32), logger,
+      prompt: { email: async () => 'person@example.com', code: async () => '12345' },
+    });
+    await flow.sendInitialCode(phone);
+    const text = events.join('\n');
+    assert.ok(text.includes('EMAIL_NOT_ALLOWED'));
+    assert.ok(text.includes('"level": "warn"'));
+    assert.ok(!text.includes('this.logger.warn_is_not_a_function'));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('در ایمیل setup ورودی‌ها به API می‌رسند ولی در logger نوشته نمی‌شوند', async () => {
   const requests = [];
   const logs = [];
