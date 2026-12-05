@@ -8,7 +8,7 @@ export function hashFingerprint(value) {
 }
 
 export function createLoginState(phone) {
-  return { phone, phoneCodeHash: null, sent: null, responseCount: 0, completed: false };
+  return { phone, phoneCodeHash: null, sent: null, responseCount: 0, completed: false, appEmailHandled: false };
 }
 
 export function updateLoginState(state, response, now = Date.now()) {
@@ -41,6 +41,7 @@ export function createRequests(state) {
   return {
     purpose: () => new Api.EmailVerifyPurposeLoginSetup({ phoneNumber: state.phone, phoneCodeHash: requireHash(state) }),
     emailCode: (email) => new Api.account.SendVerifyEmailCode({ email, purpose: createRequests(state).purpose() }),
+    resetLoginEmail: () => new Api.auth.ResetLoginEmail({ phoneNumber: state.phone, phoneCodeHash: requireHash(state) }),
     verifyEmailSetup: (code) => new Api.account.VerifyEmail({
       purpose: createRequests(state).purpose(),
       verification: new Api.EmailVerificationCode({ code: normalizeCode(code) }),
@@ -74,8 +75,8 @@ export function authorizationFrom(result) {
 }
 
 export class LoginDebugger {
-  constructor({ client, apiId, apiHash, logger, prompt, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now = Date.now, onAction = () => {}, appEmailEnabled = true, probeInvalidCode = false }) {
-    Object.assign(this, { client, apiId, apiHash, logger, prompt, wait, now, onAction, appEmailEnabled, probeInvalidCode });
+  constructor({ client, apiId, apiHash, logger, prompt, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now = Date.now, onAction = () => {}, appEmailEnabled = true, probeInvalidCode = false, resetLoginEmail = false }) {
+    Object.assign(this, { client, apiId, apiHash, logger, prompt, wait, now, onAction, appEmailEnabled, probeInvalidCode, resetLoginEmail });
     this.logRpc = (data) => (logger.rpc ? logger.rpc(data) : logger.info('RPC', data));
     this.promptTimeoutMs = 240_000;
     this.maxCodeAttempts = 5;
@@ -128,7 +129,10 @@ export class LoginDebugger {
     if (['wait', 'resend_sms'].includes(decision.action)) return this.resend(state);
     if (decision.action === 'setup_email') return this.setupEmail(state);
     if (decision.action === 'email_code') return this.emailSignIn(state);
-    if (decision.action === 'manual_code' && sent.type === 'app' && this.appEmailEnabled) return this.appEmailSetup(state);
+    if (decision.action === 'manual_code' && sent.type === 'app' && this.appEmailEnabled && !state.appEmailHandled) {
+      state.appEmailHandled = true;
+      return this.appEmailSetup(state);
+    }
     if (decision.action === 'manual_code') return this.manualSignIn(state);
     return sent;
   }
@@ -139,21 +143,84 @@ export class LoginDebugger {
     return this.handleResponse(state, await this.rpc('auth.resendCode', createRequests(state).resend(this.now())));
   }
 
-  async appEmailSetup(state) {
-    const requests = createRequests(state);
-    try {
-      const email = await this.prompt.email();
-      const sentEmail = await this.rpc('account.sendVerifyEmailCode', requests.emailCode(email));
-      if (!Number.isInteger(sentEmail.length)) throw new Error('طول کد ایمیل در پاسخ تلگرام موجود نیست.');
-      const code = await this.prompt.emailCode({ channel: 'email_setup', length: sentEmail.length, timeoutMs: this.promptTimeoutMs });
-      const verified = await this.rpc('account.verifyEmail', requests.verifyEmailSetup(validateCode(code, sentEmail.length)));
-      if (!(verified instanceof Api.account.EmailVerifiedLogin)) throw new Error(`پاسخ account.verifyEmail از نوع emailVerifiedLogin نبود: ${constructorName(verified)}`);
-      this.logger.info('emailVerifiedLogin کامل', { response: rpcObject(verified) });
-      return await this.handleResponse(state, verified.sentCode);
-    } catch (error) {
-      this.logger.warn('ایمیل ناموفق؛ یک‌بار دیگر تلاش نمی‌شود و به کد دستی می‌رود', { fallback: 'manual_code', ...describeError(error) });
-      return this.manualSignIn(state);
-    }
+  newSentCode(state, label = 'auth.sendCode') {
+    return this.rpc(label, new Api.auth.SendCode({ phoneNumber: state.phone, apiId: this.apiId, apiHash: this.apiHash, settings: new Api.CodeSettings({}) }));
+  }
+
+  appEmailSetup(state) {
+    let refreshedHash = false;
+    let floodWaits = 0;
+    let emailAttempts = 0;
+    let resetDone = false;
+    const run = async () => {
+      try {
+        if (this.resetLoginEmail && !resetDone) {
+          resetDone = true;
+          const passwordInfo = await this.rpc('account.getPassword:loginEmailDetection', new Api.account.GetPassword());
+          const loginEmailPattern = passwordInfo.loginEmailPattern || null;
+          this.logger.info('وضعیت login email از account.Password', { hasLoginEmail: Boolean(loginEmailPattern), loginEmailPattern });
+          if (loginEmailPattern) {
+            const reset = await this.rpc('auth.resetLoginEmail', createRequests(state).resetLoginEmail());
+            updateLoginState(state, reset, this.now());
+            const fresh = await this.newSentCode(state, 'auth.sendCode:resetLoginEmail');
+            updateLoginState(state, fresh, this.now());
+            this.logger.info('resetLoginEmail و sendCode تازه کامل شد', { response: rpcObject(fresh) });
+          }
+        }
+        if (emailAttempts >= 3) {
+          this.logger.warn('سه آدرس ایمیل پذیرفته نشد؛ به کد دستی می‌رود', { fallback: 'manual_code' });
+          return this.manualSignIn(state);
+        }
+        emailAttempts += 1;
+        const email = await this.prompt.email();
+        const request = createRequests(state).emailCode(email);
+        const requestId = request.constructor?.CONSTRUCTOR_ID?.toString(16);
+        const purposeId = request.purpose?.constructor?.CONSTRUCTOR_ID?.toString(16);
+        const bytes = request.getBytes();
+        this.logger.info('TL واقعی SendVerifyEmailCode', {
+          requestConstructorId: requestId,
+          expectedRequestConstructorId: Api.account.SendVerifyEmailCode.CONSTRUCTOR_ID.toString(16),
+          purposeConstructorId: purposeId,
+          expectedPurposeConstructorId: Api.EmailVerifyPurposeLoginSetup.CONSTRUCTOR_ID.toString(16),
+          purposeIsCorrectInstance: request.purpose instanceof Api.EmailVerifyPurposeLoginSetup,
+          constructorIdsMatch: requestId === '98e037bb' && purposeId === '4345be73',
+          requestJson: JSON.stringify(rpcObject(request)),
+          serializedBytes: bytes.byteLength,
+          serializedSha256: fingerprint(bytes),
+        });
+        const sentEmail = await this.rpc('account.sendVerifyEmailCode', request);
+        if (!Number.isInteger(sentEmail.length)) throw new Error('طول کد ایمیل در پاسخ تلگرام موجود نیست.');
+        const code = await this.prompt.emailCode({ channel: 'email_setup', length: sentEmail.length, timeoutMs: this.promptTimeoutMs });
+        const verified = await this.rpc('account.verifyEmail', createRequests(state).verifyEmailSetup(validateCode(code, sentEmail.length)));
+        if (!(verified instanceof Api.account.EmailVerifiedLogin)) throw new Error(`پاسخ account.verifyEmail از نوع emailVerifiedLogin نبود: ${constructorName(verified)}`);
+        this.logger.info('emailVerifiedLogin کامل', { response: rpcObject(verified) });
+        return await this.handleResponse(state, verified.sentCode);
+      } catch (error) {
+        const code = error.errorMessage || '';
+        if (code === 'EMAIL_INVALID') {
+          this.logger.warn('ایمیل رد شد؛ آدرس دیگری بگیرید', describeError(error));
+          return run();
+        }
+        if (code === 'PHONE_HASH_EXPIRED' && !refreshedHash) {
+          refreshedHash = true;
+          this.logger.warn('hash منقضی گزارش شد؛ فقط یک sendCode تازه، بدون retry روی همان hash', describeError(error));
+          const fresh = await this.newSentCode(state, 'auth.sendCode:PHONE_HASH_EXPIRED');
+          updateLoginState(state, fresh, this.now());
+          return run();
+        }
+        const flood = code.match(/^FLOOD_WAIT_(\d+)$/)?.[1] || error.seconds;
+        if (flood && floodWaits < 1) {
+          floodWaits += 1;
+          this.logger.warn('FLOOD_WAIT؛ صبر و سپس یک تلاش تازه', { seconds: Number(flood) });
+          await this.wait(Number(flood) * 1000);
+          return run();
+        }
+        if (code === 'SESSION_PASSWORD_NEEDED') return this.signInWithPassword(state);
+        this.logger.warn('ایمیل ناموفق؛ به کد دستی می‌رود', { fallback: 'manual_code', ...describeError(error) });
+        return this.manualSignIn(state);
+      }
+    };
+    return run();
   }
 
   async setupEmail(state) {
@@ -162,6 +229,12 @@ export class LoginDebugger {
     const result = await this.rpc('account.sendVerifyEmailCode', requests.emailCode(email));
     const code = await this.prompt.emailCode({ channel: 'email_setup', length: result.length, timeoutMs: this.promptTimeoutMs });
     const authorization = authorizationFrom(await this.rpc('auth.signIn:emailVerification', requests.verifyEmail(validateCode(code, result.length))));
+    state.completed = true;
+    return authorization;
+  }
+
+  async signInWithPassword(state) {
+    const authorization = await this.client.signInWithPassword({ apiId: this.apiId, apiHash: this.apiHash }, { password: this.prompt.password, onError: async () => true });
     state.completed = true;
     return authorization;
   }
@@ -193,11 +266,7 @@ export class LoginDebugger {
             this.logger.warn('کد رد شد؛ پرامپت باز می‌ماند', { attempt, channel, ...describeError(error) });
             continue;
           }
-          if (codeName === 'SESSION_PASSWORD_NEEDED') {
-            const authorization = await this.client.signInWithPassword({ apiId: this.apiId, apiHash: this.apiHash }, { password: this.prompt.password, onError: async () => true });
-            state.completed = true;
-            return authorization;
-          }
+          if (codeName === 'SESSION_PASSWORD_NEEDED') return this.signInWithPassword(state);
           if (codeName === 'PHONE_CODE_EXPIRED' && restarts < this.maxRestarts) {
             restarts += 1;
             await this.start(state);

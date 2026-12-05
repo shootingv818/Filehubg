@@ -50,6 +50,8 @@ node src/cli.js
 node src/cli.js --no-app-email
 # تست اختیاری auth.signIn با کد غلط؛ فقط برای تشخیص hash و با یک RPC اضافه:
 node src/cli.js --probe-invalid-code
+# فقط برای اکانتی که loginEmailPattern واقعی دارد:
+node src/cli.js --reset-login-email
 ```
 
 1. شماره را بین‌المللی وارد کنید؛ مثلاً `+989121234567`.
@@ -61,6 +63,12 @@ node src/cli.js --probe-invalid-code
 7. کد نامعتبر پرامپت را باز نگه می‌دارد (حداکثر ۵ تلاش). کد منقضی فقط یک `sendCode` جدید ایجاد می‌کند. `SESSION_PASSWORD_NEEDED` با SRP امن خود teleproto و رمز پنهان ادامه می‌یابد.
 
 کدهای فارسی/عربی و خط‌تیره‌دار نرمال می‌شوند و طول دقیق آن‌ها از پاسخ سرور کنترل می‌شود. ورودی API hash، کدها و رمز 2FA هنگام تایپ پنهان است. کد، شماره کامل، ایمیل، `phone_code_hash` و session در گزارش‌ها ذخیره نمی‌شوند.
+
+### تطبیق کلاس‌ها و login email
+
+در `teleproto` نصب‌شده، `SendVerifyEmailCode` دارای ID برابر `98e037bb` و `EmailVerifyPurposeLoginSetup` دارای ID برابر `4345be73` است؛ لاگ هر دو ID و `instanceof` را پیش از invoke ثبت می‌کند. سازنده با `{ email, purpose }` صدا زده می‌شود و serializer خود کتابخانه ترتیب رسمی TL یعنی `purpose` سپس `email` را انجام می‌دهد. `phoneCodeHash` فقط از آخرین `SentCode` خوانده می‌شود.
+
+برای اکانت دارای login email، `--reset-login-email` ابتدا `account.Password.loginEmailPattern` را می‌خواند؛ فقط در صورت وجود آن `auth.resetLoginEmail` و سپس `auth.sendCode` تازه اجرا می‌شود. این حساب طبق گفته‌ی شما login email ندارد؛ پس این flag لازم نیست. `EMAIL_INVALID` حداکثر سه آدرس، `PHONE_HASH_EXPIRED` فقط یک `sendCode` تازه و `FLOOD_WAIT_X` فقط یک صبر دارد. `SESSION_PASSWORD_NEEDED` به SRP و سایر خطاها به `manual_code` می‌روند.
 
 ### نکته بسیار مهم درباره ترتیب ایمیل و SMS
 
@@ -100,7 +108,7 @@ npm test
 npm run check
 ```
 
-۳۰ تست با constructor واقعی teleproto و client ساختگی اجرا می‌شوند: تشخیص نوع پاسخ، state، حذف اسرار از لاگ، ساخت درخواست ایمیل، جلوگیری از resend زودهنگام/غیرمجاز، ادامه app/SMS با signIn، شاخه‌ی app→verifyEmail→emailVerifiedLogin، fallback خطای ایمیل، کد نامعتبر/منقضی و هدایت 2FA به SRP. هیچ اتصال واقعی در تست برقرار نمی‌شود.
+۳۷ تست با constructor واقعی teleproto و client ساختگی اجرا می‌شوند: تشخیص نوع پاسخ، state، حذف اسرار از لاگ، ساخت درخواست ایمیل، جلوگیری از resend زودهنگام/غیرمجاز، ادامه app/SMS با signIn، شاخه‌ی app→verifyEmail→emailVerifiedLogin، fallback خطای ایمیل، کد نامعتبر/منقضی و هدایت 2FA به SRP. هیچ اتصال واقعی در تست برقرار نمی‌شود.
 
 ## منابع رسمی
 

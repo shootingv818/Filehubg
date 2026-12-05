@@ -102,6 +102,7 @@ async function main() {
     onAction: saveSession,
     appEmailEnabled: !process.argv.includes('--no-app-email') && process.env.TELEGRAM_APP_EMAIL !== 'false',
     probeInvalidCode: process.argv.includes('--probe-invalid-code'),
+    resetLoginEmail: process.argv.includes('--reset-login-email'),
   });
   await flow.sendInitialCode(phone);
   await saveSession();

@@ -82,6 +82,21 @@ test('serializer نوع، طول و اثر hash را از پاسخ سرور ثب
   assert.equal(JSON.stringify(value).includes('private-hash'), false);
 });
 
+test('امضای نصب‌شده teleproto دقیقاً purpose,email و phoneNumber,phoneCodeHash است', async () => {
+  const { BinaryReader: Reader } = await import('teleproto/extensions/index.js');
+  assert.equal(Api.account.SendVerifyEmailCode.CONSTRUCTOR_ID, 2564831163);
+  assert.equal(Api.EmailVerifyPurposeLoginSetup.CONSTRUCTOR_ID, 1128644211);
+  assert.equal(Api.auth.ResetLoginEmail.CONSTRUCTOR_ID, 2123760019);
+  const request = new Api.account.SendVerifyEmailCode({
+    purpose: new Api.EmailVerifyPurposeLoginSetup({ phoneNumber: '+989121234567', phoneCodeHash: 'private-hash' }),
+    email: 'person@example.com',
+  });
+  const decoded = new Reader(request.getBytes()).tgReadObject();
+  assert.equal(decoded.purpose.phoneNumber, '+989121234567');
+  assert.equal(decoded.purpose.phoneCodeHash, 'private-hash');
+  assert.equal(decoded.email, 'person@example.com');
+});
+
 test('TL واقعی: hash پاسخ در purpose دوباره serialize و deserialize می‌شود', async () => {
   const { BinaryReader: Reader } = await import('teleproto/extensions/index.js');
   const original = sent(new Api.auth.SentCodeTypeApp({ length: 5 }));

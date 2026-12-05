@@ -288,6 +288,137 @@ test('wrapper تمام اطلاعات خطای RPC را بدون hash کامل �
   assert.equal(JSON.stringify(events).includes(hash), false);
 });
 
+test('لاگ TL شامل آی‌دی request و purpose و instanceof درست است', async () => {
+  const logs = [];
+  const client = { invoke: async (request) => {
+    if (request instanceof Api.auth.SendCode) return response(new Api.auth.SentCodeTypeApp({ length: 5 }));
+    if (request instanceof Api.account.SendVerifyEmailCode) throw Object.assign(new Error('bad hash'), { errorMessage: 'PHONE_HASH_EXPIRED' });
+    return new Api.auth.Authorization({ user: new Api.User({ id: 1, firstName: 'Test' }) });
+  } };
+  const flow = new LoginDebugger({
+    client, apiId: 1, apiHash: 'a'.repeat(32),
+    logger: { info: (step, data) => logs.push({ step, data }), warn: () => {}, error: () => {} },
+    prompt: { email: async () => 'person@example.com', code: async () => '12345' },
+  });
+  await flow.sendInitialCode(phone);
+  const diagnostic = logs.find((entry) => entry.step === 'TL واقعی SendVerifyEmailCode');
+  assert.equal(diagnostic.data.requestConstructorId, '98e037bb');
+  assert.equal(diagnostic.data.purposeConstructorId, '4345be73');
+  assert.equal(diagnostic.data.purposeIsCorrectInstance, true);
+  assert.equal(diagnostic.data.constructorIdsMatch, true);
+});
+
+test('فقط loginEmailPattern واقعی resetLoginEmail و سپس sendCode و ایمیل را اجرا می‌کند', { timeout: 3000 }, async () => {
+  const requests = [];
+  const logs = [];
+  const freshHash = 'hash-after-login-email-reset';
+  const client = { invoke: async (request) => {
+    requests.push(request);
+    if (request instanceof Api.auth.SendCode) return new Api.auth.SentCode({ type: new Api.auth.SentCodeTypeApp({ length: 5 }), phoneCodeHash: requests.filter((item) => item instanceof Api.auth.ResetLoginEmail).length ? freshHash : hash });
+    if (request instanceof Api.account.GetPassword) return new Api.account.Password({ loginEmailPattern: 'l•••@example.com' });
+    if (request instanceof Api.auth.ResetLoginEmail) return new Api.auth.SentCode({ type: new Api.auth.SentCodeTypeApp({ length: 5 }), phoneCodeHash: freshHash });
+    if (request instanceof Api.account.SendVerifyEmailCode) return new Api.account.SentEmailCode({ emailPattern: 'p•••@example.com', length: 6 });
+    if (request instanceof Api.account.VerifyEmail) return new Api.account.EmailVerifiedLogin({ sentCode: new Api.auth.SentCode({ type: new Api.auth.SentCodeTypeApp({ length: 5 }), phoneCodeHash: freshHash }) });
+    if (request instanceof Api.auth.SignIn) return new Api.auth.Authorization({ user: new Api.User({ id: 1, firstName: 'Test' }) });
+    throw new Error(`unexpected: ${request.className}`);
+  } };
+  const flow = new LoginDebugger({
+    client, apiId: 1, apiHash: 'a'.repeat(32), resetLoginEmail: true,
+    logger: { info: (step, data) => logs.push({ step, data }), warn: () => {}, error: () => {} },
+    prompt: { email: async () => 'person@example.com', emailCode: async () => '123456', code: async () => '12345' },
+  });
+  await flow.sendInitialCode(phone);
+  const reset = requests.find((request) => request instanceof Api.auth.ResetLoginEmail);
+  assert.equal(reset.phoneCodeHash, hash);
+  const emailRequest = requests.find((request) => request instanceof Api.account.SendVerifyEmailCode);
+  assert.equal(emailRequest.purpose.phoneCodeHash, freshHash);
+  assert.ok(logs.some((entry) => entry.step.includes('resetLoginEmail و sendCode تازه کامل شد')));
+});
+
+test('خطای resetLoginEmail به manual_code می‌رود و sendVerifyEmailCode تکرار نمی‌شود', async () => {
+  const methods = [];
+  const client = { invoke: async (request) => {
+    methods.push(request.className);
+    if (request instanceof Api.auth.SendCode) return response(new Api.auth.SentCodeTypeApp({ length: 5 }));
+    if (request instanceof Api.account.GetPassword) return new Api.account.Password({ loginEmailPattern: 'l•••@example.com' });
+    if (request instanceof Api.auth.ResetLoginEmail) throw Object.assign(new Error('denied'), { errorMessage: 'RESET_NOT_ALLOWED' });
+    if (request instanceof Api.auth.SignIn) return new Api.auth.Authorization({ user: new Api.User({ id: 1, firstName: 'Test' }) });
+    throw new Error(`unexpected: ${request.className}`);
+  } };
+  const flow = new LoginDebugger({
+    client, apiId: 1, apiHash: 'a'.repeat(32), resetLoginEmail: true,
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+    prompt: { email: async () => { throw new Error('email prompt must not run'); }, code: async () => '12345' },
+  });
+  await flow.sendInitialCode(phone);
+  assert.equal(methods.filter((name) => name === 'account.SendVerifyEmailCode').length, 0);
+  assert.equal(methods.at(-1), 'auth.SignIn');
+});
+
+test('EMAIL_INVALID آدرس دیگر می‌گیرد و طول کد مستقیم از type.length خوانده می‌شود', async () => {
+  const requests = [];
+  const flow = new LoginDebugger({
+    client: { invoke: async (request) => {
+      requests.push(request);
+      if (request instanceof Api.auth.SendCode) return response(new Api.auth.SentCodeTypeApp({ length: 5 }));
+      if (request instanceof Api.account.SendVerifyEmailCode) {
+        if (requests.filter((item) => item instanceof Api.account.SendVerifyEmailCode).length === 1) throw Object.assign(new Error('bad email'), { errorMessage: 'EMAIL_INVALID' });
+        return new Api.account.SentEmailCode({ emailPattern: 'n•••@example.com', length: 7 });
+      }
+      if (request instanceof Api.account.VerifyEmail) return new Api.account.EmailVerifiedLogin({ sentCode: new Api.auth.SentCode({ type: new Api.auth.SentCodeTypeApp({ length: 5 }), phoneCodeHash: hash }) });
+      return new Api.auth.Authorization({ user: new Api.User({ id: 1, firstName: 'Test' }) });
+    } },
+    apiId: 1, apiHash: 'a'.repeat(32), logger: { info: () => {}, warn: () => {}, error: () => {} },
+    prompt: { email: async () => `person${requests.length}@example.com`, emailCode: async (options) => { assert.equal(options.length, 7); return '1234567'; }, code: async () => '12345' },
+  });
+  await flow.sendInitialCode(phone);
+  assert.equal(requests.filter((item) => item instanceof Api.account.SendVerifyEmailCode).length, 2);
+  assert.equal(requests.find((item) => item instanceof Api.account.VerifyEmail).verification.code.length, 7);
+});
+
+test('PHONE_HASH_EXPIRED فقط یک sendCode تازه می‌سازد و تکرار دوم به manual می‌رود', async () => {
+  const methods = [];
+  const flow = new LoginDebugger({
+    client: { invoke: async (request) => {
+      methods.push(request.className);
+      if (request instanceof Api.auth.SendCode) return response(new Api.auth.SentCodeTypeApp({ length: 5 }));
+      if (request instanceof Api.account.SendVerifyEmailCode) throw Object.assign(new Error('expired'), { errorMessage: 'PHONE_HASH_EXPIRED' });
+      return new Api.auth.Authorization({ user: new Api.User({ id: 1, firstName: 'Test' }) });
+    } },
+    apiId: 1, apiHash: 'a'.repeat(32), logger: { info: () => {}, warn: () => {}, error: () => {} },
+    prompt: { email: async () => 'person@example.com', code: async () => '12345' },
+  });
+  await flow.sendInitialCode(phone);
+  assert.equal(methods.filter((name) => name === 'auth.SendCode').length, 2);
+  assert.equal(methods.filter((name) => name === 'account.SendVerifyEmailCode').length, 2);
+  assert.equal(methods.at(-1), 'auth.SignIn');
+});
+
+test('FLOOD_WAIT فقط یک صبر دارد و SESSION_PASSWORD_NEEDED به SRP می‌رود', async () => {
+  let emailCalls = 0;
+  let passwordCalls = 0;
+  let waited = 0;
+  const flow = new LoginDebugger({
+    client: {
+      invoke: async (request) => {
+        if (request instanceof Api.auth.SendCode) return response(new Api.auth.SentCodeTypeApp({ length: 5 }));
+        if (request instanceof Api.account.SendVerifyEmailCode) {
+          emailCalls += 1;
+          if (emailCalls === 1) throw Object.assign(new Error('flood'), { errorMessage: 'FLOOD_WAIT_2' });
+          throw Object.assign(new Error('2fa'), { errorMessage: 'SESSION_PASSWORD_NEEDED' });
+        }
+        throw new Error(`unexpected: ${request.className}`);
+      },
+      signInWithPassword: async () => { passwordCalls += 1; return new Api.User({ id: 1 }); },
+    },
+    apiId: 1, apiHash: 'a'.repeat(32), logger: { info: () => {}, warn: () => {}, error: () => {} },
+    wait: async (ms) => { waited = ms; }, prompt: { email: async () => 'person@example.com', password: async () => 'secret' },
+  });
+  await flow.sendInitialCode(phone);
+  assert.equal(waited, 2000);
+  assert.equal(passwordCalls, 1);
+});
+
 test('SafeLogger واقعی warn خطای ایمیل را ثبت می‌کند و fallback اجرا می‌شود', async () => {
   const { mkdtemp, rm } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');
