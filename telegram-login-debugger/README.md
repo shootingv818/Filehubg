@@ -48,11 +48,13 @@ npm start
 node src/cli.js
 # خاموش‌کردن فقط شاخه‌ی ایمیلِ app:
 node src/cli.js --no-app-email
+# تست اختیاری auth.signIn با کد غلط؛ فقط برای تشخیص hash و با یک RPC اضافه:
+node src/cli.js --probe-invalid-code
 ```
 
 1. شماره را بین‌المللی وارد کنید؛ مثلاً `+989121234567`.
 2. ابزار `auth.sendCode` را صدا می‌زند و نوع واقعی `type` و `next_type` و `timeout` را نمایش می‌دهد.
-3. اگر پاسخ `app` باشد، شاخه‌ی پیش‌فرض ایمیل اجرا می‌شود: ایمیل خودتان را می‌گیرد و `account.sendVerifyEmailCode` با `EmailVerifyPurposeLoginSetup` صدا می‌زند، سپس کد را با طول اعلام‌شده می‌خواند و `account.verifyEmail` را اجرا می‌کند. پاسخ `emailVerifiedLogin.sentCode` با **hash تازه‌ی داخل همان پاسخ** و type جدید به جریان برمی‌گردد. اگر ایمیل خطا بدهد، خطای امن ثبت و `manual_code` آخرین fallback می‌شود.
+3. اگر پاسخ `app` باشد، شاخه‌ی پیش‌فرض ایمیل اجرا می‌شود: ایمیل خودتان را می‌گیرد و `account.sendVerifyEmailCode` با `EmailVerifyPurposeLoginSetup` صدا می‌زند، سپس کد را با طول اعلام‌شده می‌خواند و `account.verifyEmail` را اجرا می‌کند. پاسخ `emailVerifiedLogin.sentCode` با **hash و type داخل همان پاسخ** به جریان برمی‌گردد؛ تازه‌بودن یا تغییر hash تضمین نمی‌شود. اگر ایمیل خطا بدهد، خطای امن ثبت و `manual_code` آخرین fallback می‌شود.
 4. اگر سرور `email_setup_required` بدهد، ایمیل خودتان و سپس کد ایمیل را می‌گیرد؛ با `account.sendVerifyEmailCode` و `EmailVerifyPurposeLoginSetup` و در نهایت `auth.signIn(emailVerification=...)`.
 5. اگر کد از قبل به ایمیل تنظیم‌شده رفته باشد، فقط کد ایمیل را می‌گیرد.
 6. اگر سرور `next_type=sms` بدهد، تا پایان `timeout` صبر می‌کند و سپس فقط یک `auth.resendCode` می‌زند. در غیر این صورت resend انجام نمی‌شود. پاسخ `type=sms` نیز پرامپت کد SMS را باز می‌کند.
@@ -87,9 +89,9 @@ TELEGRAM_SESSION_FILE=test-2.session
 | `type=fragment_sms` | کد در Fragment است، نه پیامک اپراتور |
 | `result=payment_required` | سرور پرداخت خواسته؛ اسکریپت متوقف می‌شود |
 
-خطاهای `FLOOD_WAIT_*`، `PHONE_NUMBER_FLOOD`، `SMS_CODE_CREATE_FAILED`، `SEND_CODE_UNAVAILABLE`، `PHONE_CODE_EXPIRED`، `PHONE_HASH_EXPIRED` و خطاهای ایمیل به فارسی توضیح داده می‌شوند. در شاخه‌ی app فقط برای `PHONE_HASH_EXPIRED` یک `sendCode` تازه و یک تکرار ایمیل انجام می‌شود؛ retry دیگری یا تغییر client/connection وجود ندارد.
+خطاهای `FLOOD_WAIT_*`، `PHONE_NUMBER_FLOOD`، `SMS_CODE_CREATE_FAILED`، `SEND_CODE_UNAVAILABLE`، `PHONE_CODE_EXPIRED`، `PHONE_HASH_EXPIRED` و خطاهای ایمیل به فارسی توضیح داده می‌شوند. شاخه‌ی app بعد از خطای ایمیل مستقیم به کد دستی می‌رود؛ retry یا تغییر client/connection ندارد.
 
-برای ردیابی تطابق شماره و hash بین `sendCode` و `sendVerifyEmailCode`، لاگ فقط `clientId`، طول شماره، `phoneMatches` و fingerprint امن SHA-256 (۱۶ کاراکتر اول) را ثبت می‌کند. شماره‌ی کامل و hash خام هرگز لاگ نمی‌شوند.
+هر RPC با کلاس کامل request/response، خطا و stack، زمان شروع/پایان و میلی‌ثانیه، DC قبل/بعد و fingerprint کلید اتصال در `logs/*.rpc.jsonl` ذخیره می‌شود. `PHONE_MIGRATE` با جزئیات خطا ثبت می‌شود و مهاجرت را خود teleproto انجام می‌دهد. لاگ عمومی در `logs/*.jsonl` باقی می‌ماند. hash خام، کد، ایمیل کامل، API HASH، رمز و session ثبت نمی‌شوند؛ hash با نوع، طول، fingerprint SHA-256 و چهار کاراکتر ابتدا/انتها توصیف می‌شود.
 
 ## تست بدون شماره واقعی
 
@@ -98,7 +100,7 @@ npm test
 npm run check
 ```
 
-۲۷ تست با constructor واقعی teleproto و client ساختگی اجرا می‌شوند: تشخیص نوع پاسخ، state، حذف اسرار از لاگ، ساخت درخواست ایمیل، جلوگیری از resend زودهنگام/غیرمجاز، ادامه app/SMS با signIn، شاخه‌ی app→verifyEmail→emailVerifiedLogin، fallback خطای ایمیل، کد نامعتبر/منقضی و هدایت 2FA به SRP. هیچ اتصال واقعی در تست برقرار نمی‌شود.
+۳۰ تست با constructor واقعی teleproto و client ساختگی اجرا می‌شوند: تشخیص نوع پاسخ، state، حذف اسرار از لاگ، ساخت درخواست ایمیل، جلوگیری از resend زودهنگام/غیرمجاز، ادامه app/SMS با signIn، شاخه‌ی app→verifyEmail→emailVerifiedLogin، fallback خطای ایمیل، کد نامعتبر/منقضی و هدایت 2FA به SRP. هیچ اتصال واقعی در تست برقرار نمی‌شود.
 
 ## منابع رسمی
 

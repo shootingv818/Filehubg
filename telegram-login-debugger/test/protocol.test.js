@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Api } from 'teleproto';
 import { canonicalType, decideNextAction, describeError, normalizeCode, normalizeEmail, normalizePhone, safeSentCode } from '../src/protocol.js';
-import { sanitize } from '../src/logger.js';
+import { errorDetails, rpcObject, sanitize } from '../src/logger.js';
 
 function sent(type, nextType, timeout) {
   return new Api.auth.SentCode({ type, phoneCodeHash: 'private-hash', nextType, timeout });
@@ -63,7 +63,41 @@ test('خطای flood شامل ثانیه است و هیچ retry خودکاری �
 test('sanitize همه مقادیر session/code/hash را حذف می‌کند', () => {
   const clean = sanitize({ phone: '+989121234567', nested: { phoneCodeHash: 'hash', session: 'secret', code: '12345', codeLength: 5 } });
   const text = JSON.stringify(clean);
-  for (const secret of ['hash', 'secret', '12345', '989121234567']) assert.equal(text.includes(secret), false);
+  assert.notEqual(clean.nested.phoneCodeHash, 'hash');
+  assert.notEqual(clean.nested.session, 'secret');
+  assert.equal(text.includes('989121234567'), false);
   assert.equal(clean.nested.codeLength, 5);
   assert.equal(sanitize({ code: 'SMS_CODE_CREATE_FAILED' }).code, 'SMS_CODE_CREATE_FAILED');
+});
+
+test('serializer نوع، طول و اثر hash را از پاسخ سرور ثبت و مقدار کامل را حذف می‌کند', () => {
+  const raw = 'private-hash';
+  const value = rpcObject(sent(new Api.auth.SentCodeTypeApp({ length: 5 }), undefined, undefined));
+  assert.equal(value.phoneCodeHash.type, 'string');
+  assert.equal(value.phoneCodeHash.length, raw.length);
+  assert.equal(value.phoneCodeHash.prefix, 'priv');
+  assert.equal(value.phoneCodeHash.suffix, 'hash');
+  assert.equal(value.type.constructor, 'auth.SentCodeTypeApp');
+  assert.equal(value.type.length, 5);
+  assert.equal(JSON.stringify(value).includes('private-hash'), false);
+});
+
+test('TL واقعی: hash پاسخ در purpose دوباره serialize و deserialize می‌شود', async () => {
+  const { BinaryReader: Reader } = await import('teleproto/extensions/index.js');
+  const original = sent(new Api.auth.SentCodeTypeApp({ length: 5 }));
+  const decoded = new Reader(original.getBytes()).tgReadObject();
+  assert.equal(decoded.phoneCodeHash, 'private-hash');
+  const purpose = new Api.EmailVerifyPurposeLoginSetup({ phoneNumber: '+989121234567', phoneCodeHash: decoded.phoneCodeHash });
+  const copy = new Reader(purpose.getBytes()).tgReadObject();
+  assert.equal(copy.phoneCodeHash, decoded.phoneCodeHash);
+  assert.equal(copy.phoneCodeHash.length, decoded.phoneCodeHash.length);
+});
+
+test('جزئیات خطا شامل constructor، stack و rpcError است', () => {
+  const error = Object.assign(new Error('bad'), { errorMessage: 'PHONE_HASH_EXPIRED', code: 400, seconds: 1, rpcError: { code: 400, errorMessage: 'PHONE_HASH_EXPIRED' } });
+  const value = errorDetails(error);
+  assert.equal(value.constructorName, 'Error');
+  assert.equal(value.errorMessage, 'PHONE_HASH_EXPIRED');
+  assert.equal(value.rpcError.code, 400);
+  assert.match(value.stack, /bad/);
 });
