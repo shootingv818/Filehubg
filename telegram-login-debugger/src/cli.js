@@ -45,6 +45,23 @@ async function secret(question) {
   }
 }
 
+async function codePrompt({ channel, length, timeoutMs }) {
+  const label = channel === 'app' ? 'کد پیام سرویس داخل تلگرام' : channel === 'sms' ? 'کد SMS' : 'کد ایمیل';
+  if (!Number.isInteger(length)) throw new Error('طول کد در پاسخ تلگرام موجود نیست.');
+  let timer;
+  try {
+    return await Promise.race([
+      secret(`${label} — ${length} رقم، حداکثر ${Math.round(timeoutMs / 1000)} ثانیه: `).then(normalizeCode),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('مهلت ۲۴۰ ثانیه‌ای ورود کد تمام شد.')), timeoutMs);
+        timer.unref();
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function config(apiIdInput, apiHashInput) {
   const apiId = Number(apiIdInput || process.env.TELEGRAM_API_ID);
   const apiHash = String(apiHashInput || process.env.TELEGRAM_API_HASH || '').trim();
@@ -104,7 +121,9 @@ async function main() {
     logger,
     prompt: {
       email: () => rl.question('ایمیل خودتان: ').then(normalizeEmail),
-      emailCode: () => secret('کد رسیده به ایمیل (پنهان): ').then(normalizeCode),
+      emailCode: codePrompt,
+      code: codePrompt,
+      password: () => secret('رمز دو مرحله‌ای تلگرام (پنهان): '),
     },
     onAction: saveSession,
   });

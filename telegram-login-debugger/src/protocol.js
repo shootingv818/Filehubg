@@ -77,8 +77,11 @@ export function normalizeEmail(value) {
 }
 
 export function normalizeCode(value) {
-  const code = String(value || '').trim();
-  if (!/^\d{4,12}$/.test(code)) throw new Error('کد باید فقط ۴ تا ۱۲ رقم باشد.');
+  const code = String(value || '').trim()
+    .replace(/[۰-۹]/g, (digit) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
+    .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+    .replace(/[-\s]/g, '');
+  if (!/^\d{4,12}$/.test(code)) throw new Error('کد باید فقط ۴ تا ۱۲ رقم باشد؛ خط تیره و فاصله حذف می‌شوند.');
   return code;
 }
 
@@ -98,8 +101,8 @@ export function safeSentCode(response, now = Date.now()) {
       supportEmail: response.supportEmailAddress ? maskEmail(response.supportEmailAddress) : null,
     };
   }
-  const type = canonicalType(response.type) || 'unknown';
-  const nextType = canonicalType(response.nextType);
+  const type = response.type == null ? 'unknown' : (canonicalType(response.type) || 'unknown');
+  const nextType = response.nextType == null ? null : canonicalType(response.nextType);
   const timeout = Number.isInteger(response.timeout) ? response.timeout : null;
   return {
     result: result.endsWith('SentCode') ? 'sent_code' : result,
@@ -120,17 +123,20 @@ export function decideNextAction(sent) {
   if (sent.nextAction === 'finish') return { action: 'finish', reason: 'تلگرام session را تأیید کرد.' };
   if (sent.type === 'email_setup_required') return { action: 'setup_email', reason: 'تلگرام راه‌اندازی ایمیل را خواسته است.' };
   if (sent.type === 'email_code') return { action: 'email_code', reason: 'کد به ایمیل از پیش تنظیم‌شده ارسال شده است.' };
-  if (sent.type === 'sms') return { action: 'sms_sent', reason: 'تلگرام ارسال SMS را تأیید کرده است؛ تحویل اپراتور تضمینی نیست.' };
-  if (sent.type === 'firebase_sms') return { action: 'stop', reason: 'این مسیر نیازمند تأیید یکپارچگی اپ رسمی موبایل است؛ اسکریپت آن را جعل نمی‌کند.' };
-  if (sent.type === 'fragment_sms') return { action: 'stop', reason: 'کد در Fragment است، نه SMS اپراتور. فقط از نشانی امن گزارش‌شده استفاده کنید.' };
+  if (sent.type === 'sms') return { action: 'manual_code', reason: 'تلگرام ارسال SMS را تأیید کرده؛ کد پیامک را وارد کنید. تحویل اپراتور تضمینی نیست.' };
+  if (sent.type === 'firebase_sms') return { action: 'manual_code', reason: 'اگر اپ رسمی کد Firebase را در اختیار شما قرار دهد، کد را وارد کنید؛ ابزار توکن جعل نمی‌کند.' };
+  if (sent.type === 'fragment_sms') return { action: 'manual_code', reason: 'کد را از نشانی امن Fragment دریافت و وارد کنید؛ این SMS اپراتور نیست.' };
   if (sent.result === 'payment_required') return { action: 'stop', reason: 'تلگرام پرداخت خواسته است؛ ابزار هیچ پرداخت یا دورزدنی انجام نمی‌دهد.' };
   if (sent.nextType === 'sms') {
     return sent.timeout > 0
       ? { action: 'wait', reason: `روش بعدی SMS است؛ ${sent.timeout} ثانیه صبر لازم است.` }
       : { action: 'resend_sms', reason: 'تلگرام SMS را به‌عنوان روش بعدی اعلام کرده است.' };
   }
-  if (sent.nextType) return { action: 'stop', reason: `روش بعدی پیشنهادی ${sent.nextTypeLabel || sent.nextType} است، نه SMS. برای جلوگیری از flood درخواست اضافه نمی‌شود.` };
-  return { action: 'stop', reason: `کانال فعلی ${sent.typeLabel || sent.type || 'نامشخص'} است و تلگرام روش بعدی SMS را اعلام نکرده است.` };
+  if (sent.type === 'app') {
+    return { action: 'manual_code', reason: 'کد داخل تلگرام را دریافت کنید؛ هیچ resend بدون next_type=sms انجام نمی‌شود.' };
+  }
+  if (sent.nextType) return { action: 'stop', reason: `روش بعدی پیشنهادی ${sent.nextTypeLabel || sent.nextType} است؛ این ابزار فقط SMS را با مجوز صریح پردازش می‌کند.` };
+  return { action: 'stop', reason: `کانال ${sent.typeLabel || sent.type || 'نامشخص'} قابل‌پردازش خودکار نیست.` };
 }
 
 export function describeError(error) {

@@ -1,71 +1,74 @@
 import { Api } from 'teleproto';
-import { decideNextAction, describeError, maskPhone, safeSentCode } from './protocol.js';
+import { constructorName, decideNextAction, describeError, normalizeCode, safeSentCode } from './protocol.js';
 
-/** Pure state machine: secrets stay in `state`, never in its log-safe representation. */
 export function createLoginState(phone) {
-  return { phone, phoneCodeHash: null, sent: null, completed: false };
+  return { phone, phoneCodeHash: null, sent: null, responseCount: 0, completed: false };
 }
 
 export function updateLoginState(state, response, now = Date.now()) {
-  if (!state?.phone) throw new Error('State ورود بدون شماره ساخته شده است.');
-  if (state.completed) throw new Error('این جریان قبلاً کامل شده؛ برای درخواست تازه state جدید بسازید.');
-  if (!response || typeof response !== 'object') throw new Error('پاسخ تلگرام معتبر نیست.');
+  if (!response.phoneCodeHash) throw new Error('تلگرام phone_code_hash نفرستاد؛ ادامه امن نیست.');
   const sent = safeSentCode(response, now);
-  if (sent.nextAction === 'finish') {
-    state.completed = true;
+  if (sent.result === 'sent_code') {
+    if (!sent.type || sent.type === 'unknown') throw new Error('نوع sentCode ناشناخته است؛ phone_code_hash را مصرف نمی‌کنیم.');
+    state.phoneCodeHash = response.phoneCodeHash;
     state.sent = sent;
-    state.phoneCodeHash = null;
-    return sent;
+    state.responseCount += 1;
   }
-  if (typeof response.phoneCodeHash !== 'string' || !response.phoneCodeHash) {
-    throw new Error('تلگرام phone_code_hash معتبر نداد؛ ادامه جریان امن نیست.');
-  }
-  state.phoneCodeHash = response.phoneCodeHash;
-  state.sent = sent;
   return sent;
 }
 
 export function requireHash(state) {
-  if (!state?.phoneCodeHash || state.completed) throw new Error('state ورود معتبر/فعال نیست؛ ابتدا auth.sendCode بگیرید.');
+  if (state.completed) throw new Error('این جریان دیگر فعال نیست؛ hash قابل‌استفاده دوباره نیست.');
+  if (!state.phoneCodeHash) throw new Error('phone_code_hash موجود نیست؛ ابتدا auth.sendCode لازم است.');
   return state.phoneCodeHash;
 }
 
 export function assertSmsResendAllowed(state, now = Date.now()) {
   const hash = requireHash(state);
-  const sent = state.sent;
-  if (sent?.nextType !== 'sms') throw new Error('تلگرام SMS را به‌عنوان next_type اعلام نکرده؛ resend مجاز نیست.');
-  if (!Number.isInteger(sent.timeout) || sent.timeout < 0) throw new Error('timeout معتبر تلگرام موجود نیست؛ resend انجام نشد.');
-  const readyAt = sent.resendNotBefore ? Date.parse(sent.resendNotBefore) : NaN;
-  if (!Number.isFinite(readyAt)) throw new Error('زمان مجاز resend معتبر نیست؛ state را تازه کنید.');
-  if (now < readyAt) throw new Error(`هنوز مهلت تلگرام تمام نشده؛ ${Math.ceil((readyAt - now) / 1000)} ثانیه صبر کنید.`);
+  if (state.sent?.nextType !== 'sms') throw new Error('تلگرام next_type=sms نداده؛ resend مجاز نیست.');
+  const notBefore = state.sent.resendNotBefore ? Date.parse(state.sent.resendNotBefore) : 0;
+  if (now < notBefore) throw new Error(`مهلت timeout تمام نشده؛ ${Math.ceil((notBefore - now) / 1000)} ثانیه صبر کنید.`);
   return hash;
 }
 
 export function createRequests(state) {
   return {
-    emailCode(email) {
-      return new Api.account.SendVerifyEmailCode({
-        purpose: new Api.EmailVerifyPurposeLoginSetup({
-          phoneNumber: state.phone,
-          phoneCodeHash: requireHash(state),
-        }),
-        email,
-      });
-    },
-    verifyEmail(code) {
-      return new Api.auth.SignIn({
-        phoneNumber: state.phone,
-        phoneCodeHash: requireHash(state),
-        emailVerification: new Api.EmailVerificationCode({ code }),
-      });
-    },
-    resend(now) {
-      return new Api.auth.ResendCode({
-        phoneNumber: state.phone,
-        phoneCodeHash: assertSmsResendAllowed(state, now),
-      });
-    },
+    purpose: () => new Api.EmailVerifyPurposeLoginSetup({ phoneNumber: state.phone, phoneCodeHash: requireHash(state) }),
+    emailCode: (email) => new Api.account.SendVerifyEmailCode({ email, purpose: createRequests(state).purpose() }),
+    verifyEmail: (code) => new Api.auth.SignIn({
+      phoneNumber: state.phone,
+      phoneCodeHash: requireHash(state),
+      emailVerification: new Api.EmailVerificationCode({ code: normalizeCode(code) }),
+    }),
+    signIn: (code) => new Api.auth.SignIn({
+      phoneNumber: state.phone,
+      phoneCodeHash: requireHash(state),
+      phoneCode: normalizeCode(code),
+    }),
+    resend: (now = Date.now()) => new Api.auth.ResendCode({
+      phoneNumber: state.phone,
+      phoneCodeHash: assertSmsResendAllowed(state, now),
+    }),
   };
+}
+
+function validateCode(value, length) {
+  const code = normalizeCode(value);
+  if (!Number.isInteger(length) || length < 1) throw new Error('تلگرام طول معتبر برای کد نداده؛ کد ارسال نمی‌شود.');
+  if (!new RegExp(`^\\d{${length}}$`).test(code)) {
+    throw new Error(`کد باید دقیقاً ${length} رقم باشد؛ خط تیره و فاصله مجازند.`);
+  }
+  return code;
+}
+
+export function authorizationFrom(result) {
+  if (result instanceof Api.auth.Authorization) return result;
+  if (result instanceof Api.auth.AuthorizationSignUpRequired) {
+    const error = new Error('این شماره حساب ثبت‌شده ندارد؛ ابزار حساب جدید نمی‌سازد.');
+    error.code = 'SIGN_UP_REQUIRED';
+    throw error;
+  }
+  throw new Error(`نوع نتیجه ورود پشتیبانی نمی‌شود: ${constructorName(result)}`);
 }
 
 export class LoginDebugger {
@@ -78,81 +81,141 @@ export class LoginDebugger {
     this.wait = wait;
     this.now = now;
     this.onAction = onAction;
-  }
-
-  async invoke(step, request) {
-    this.logger.info(step, { request: request.className });
-    try {
-      return await this.client.invoke(request);
-    } catch (error) {
-      const details = describeError(error);
-      this.logger.error(step, details);
-      const wrapped = new Error(details.message);
-      wrapped.code = details.code;
-      wrapped.cause = error;
-      throw wrapped;
-    }
+    this.promptTimeoutMs = 240_000;
+    this.maxCodeAttempts = 5;
+    this.maxRestarts = 1;
   }
 
   async sendInitialCode(phone) {
     const state = createLoginState(phone);
-    this.logger.info('شروع', { phone: maskPhone(phone) });
-    const response = await this.invoke('auth.sendCode', new Api.auth.SendCode({
-      phoneNumber: state.phone,
-      apiId: this.apiId,
-      apiHash: this.apiHash,
-      settings: new Api.CodeSettings({ allowFlashcall: false, allowMissedCall: false }),
-    }));
-    const sent = updateLoginState(state, response, this.now());
-    this.logger.info('پاسخ auth.sendCode', sent);
-    await this.route(state);
+    await this.start(state);
     return state;
   }
 
-  async route(state) {
-    const decision = decideNextAction(state.sent);
+  async start(state) {
+    this.logger.info('auth.sendCode', { request: 'auth.SendCode', restart: state.responseCount > 0 });
+    const response = await this.client.invoke(new Api.auth.SendCode({
+      phoneNumber: state.phone,
+      apiId: this.apiId,
+      apiHash: this.apiHash,
+      settings: new Api.CodeSettings({}),
+    }));
+    return this.handleResponse(state, response);
+  }
+
+  async handleResponse(state, response) {
+    if (response instanceof Api.auth.SentCodeSuccess) {
+      state.completed = true;
+      return authorizationFrom(response.authorization);
+    }
+    const sent = updateLoginState(state, response, this.now());
+    this.logger.info('پاسخ auth.sendCode', { attempt: state.responseCount, ...sent });
+    const decision = decideNextAction(sent);
     this.logger.info('تصمیم جریان', { action: decision.action, reason: decision.reason });
-    await this.onAction(decision, state);
-    if (decision.action === 'setup_email') await this.setupEmail(state);
-    else if (decision.action === 'email_code') await this.verifyExistingEmail(state);
-    else if (decision.action === 'wait') {
-      await this.wait(state.sent.timeout * 1000);
-      await this.resendSms(state);
-    } else if (decision.action === 'resend_sms') await this.resendSms(state);
+    await this.onAction(decision, sent, state);
+    if (['stop', 'payment', 'sms_sent', 'finish'].includes(decision.action)) return sent;
+    if (['wait', 'resend_sms'].includes(decision.action)) return this.resend(state);
+    if (decision.action === 'setup_email') return this.setupEmail(state);
+    if (decision.action === 'email_code') return this.emailSignIn(state);
+    if (decision.action === 'manual_code') return this.manualSignIn(state);
+    return sent;
+  }
+
+  async resend(state) {
+    const notBefore = state.sent?.resendNotBefore ? Date.parse(state.sent.resendNotBefore) : 0;
+    const waitMs = Math.max(0, notBefore - this.now());
+    if (waitMs > 0) {
+      this.logger.info('انتظار timeout سرور', { milliseconds: waitMs });
+      await this.wait(waitMs);
+    }
+    this.logger.info('auth.resendCode', { request: 'auth.ResendCode', allowedBy: 'next_type=sms' });
+    const response = await this.client.invoke(createRequests(state).resend(this.now()));
+    return this.handleResponse(state, response);
   }
 
   async setupEmail(state) {
     const email = await this.prompt.email();
-    const result = await this.invoke('account.sendVerifyEmailCode', createRequests(state).emailCode(email));
-    this.logger.info('پاسخ account.sendVerifyEmailCode', {
-      result: result.className,
-      emailPattern: result.emailPattern || null,
-      codeLength: result.length || null,
-    });
-    const code = await this.prompt.emailCode();
-    await this.signInWithEmail(state, code);
-  }
-
-  async verifyExistingEmail(state) {
-    const code = await this.prompt.emailCode();
-    await this.signInWithEmail(state, code);
-  }
-
-  async signInWithEmail(state, code) {
-    const result = await this.invoke('auth.signIn با کد ایمیل', createRequests(state).verifyEmail(code));
+    const requests = createRequests(state);
+    this.logger.info('ارسال کد راه‌اندازی ایمیل', { request: 'account.sendVerifyEmailCode', email: 'ماسک‌شده' });
+    const result = await this.client.invoke(requests.emailCode(email));
+    this.logger.info('کد ایمیل ارسال شد', { emailPattern: result.emailPattern, codeLength: result.length });
+    const code = await this.prompt.emailCode({ length: result.length, timeoutMs: this.promptTimeoutMs });
+    this.logger.info('auth.signIn با کد ایمیل', { codeLength: result.length });
+    const authorization = authorizationFrom(await this.client.invoke(requests.verifyEmail(code)));
     state.completed = true;
-    state.phoneCodeHash = null;
-    this.logger.info('پاسخ auth.signIn', { result: result.className, requiresSignup: result.className?.includes('SignUpRequired') || false });
-    this.logger.info('پایان', { message: 'تأیید ایمیل پاسخ داده شد. برای تست مجدد، session معتبر دیگر کد نمی‌خواهد؛ session آزمایشی جدا بسازید.' });
+    this.logger.info('ورود با ایمیل موفق', { result: 'auth.Authorization' });
+    return authorization;
   }
 
-  async resendSms(state) {
-    const response = await this.invoke('auth.resendCode برای SMS', createRequests(state).resend(this.now()));
-    const sent = updateLoginState(state, response, this.now());
-    this.logger.info('پاسخ auth.resendCode', sent);
-    const decision = decideNextAction(sent);
-    this.logger.info('نتیجه درخواست SMS', { smsConfirmed: sent.type === 'sms', reason: decision.reason });
-    await this.onAction(decision, state);
+  async emailSignIn(state) {
+    return this.signInLoop(state, 'email_code');
+  }
+
+  async manualSignIn(state) {
+    return this.signInLoop(state, state.sent?.type || 'app');
+  }
+
+  async signInLoop(state, channel) {
+    let restarts = 0;
+    while (true) {
+      for (let attempt = 1; attempt <= this.maxCodeAttempts; attempt += 1) {
+        const length = state.sent?.codeLength;
+        try {
+          const code = await this.prompt.code({ channel, length, timeoutMs: this.promptTimeoutMs, attempt });
+          this.logger.info('auth.signIn', { channel, codeLength: length, attempt });
+          const request = channel === 'email_code'
+            ? createRequests(state).verifyEmail(validateCode(code, length))
+            : createRequests(state).signIn(validateCode(code, length));
+          const authorization = authorizationFrom(await this.client.invoke(request));
+          state.completed = true;
+          this.logger.info('ورود موفق', { result: 'auth.Authorization', channel });
+          return authorization;
+        } catch (error) {
+          const codeName = error.errorMessage;
+          if (codeName === 'PHONE_CODE_INVALID' || codeName === 'EMAIL_CODE_INVALID') {
+            this.logger.warn('کد رد شد؛ پرامپت باز می‌ماند', { attempt, channel, code: codeName });
+            if (attempt < this.maxCodeAttempts) continue;
+          } else if (codeName === 'PHONE_CODE_EXPIRED' && restarts < this.maxRestarts) {
+            restarts += 1;
+            this.logger.warn('کد منقضی شد؛ یک sendCode جدید', { restart: restarts });
+            break;
+          } else if (codeName === 'SESSION_PASSWORD_NEEDED') {
+            this.logger.info('2FA لازم است؛ شروع SRP', { method: 'client.signInWithPassword' });
+            const user = await this.client.signInWithPassword(
+              { apiId: this.apiId, apiHash: this.apiHash },
+              { password: () => this.prompt.password(), onError: async (error2) => this.onPasswordError(error2) },
+            );
+            state.completed = true;
+            this.logger.info('ورود با 2FA موفق', { result: 'User' });
+            return user;
+          }
+          throw error;
+        }
+      }
+      if (restarts > 0 && restarts <= this.maxRestarts) {
+        return this.start(state);
+      }
+      throw new Error('تعداد تلاش‌های کد نامعتبر تمام شد؛ جریان را بعداً دوباره شروع کنید.');
+    }
+  }
+
+  async onPasswordError(error) {
+    const info = describeError(error);
+    this.logger.warn('خطای 2FA', info);
+    if (error.errorMessage === 'PASSWORD_HASH_INVALID') return false;
+    return true;
+  }
+
+  async run(phone) {
+    try {
+      const result = await this.sendInitialCode(phone);
+      if (result instanceof Api.auth.Authorization) return { status: 'authorized', userId: result.user.id?.toString() || 'unknown' };
+      if (result?.id && result?.className === 'User') return { status: 'authorized', userId: result.id.toString() };
+      return { status: 'needs_input', result: result?.result || 'sent_code' };
+    } catch (error) {
+      this.logger.error('پایان با خطا', describeError(error));
+      throw error;
+    }
   }
 }
 

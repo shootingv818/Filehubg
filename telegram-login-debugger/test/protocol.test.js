@@ -18,7 +18,7 @@ test('فقط next_type واقعی sms امکان resend می‌دهد', () => {
   const allowed = safeSentCode(sent(new Api.auth.SentCodeTypeApp({ length: 5 }), new Api.auth.CodeTypeSms(), 0));
   assert.equal(decideNextAction(allowed).action, 'resend_sms');
   const denied = safeSentCode(sent(new Api.auth.SentCodeTypeApp({ length: 5 }), new Api.auth.CodeTypeCall(), 60));
-  assert.equal(decideNextAction(denied).action, 'stop');
+  assert.equal(decideNextAction(denied).action, 'manual_code');
 });
 
 test('timeout مثبت ابتدا wait می‌خواهد', () => {
@@ -34,7 +34,7 @@ test('حالت email setup به‌درستی تشخیص داده می‌شود',
 
 test('SMS مستقیم تأیید می‌شود، ولی تحویل ادعا نمی‌شود', () => {
   const value = safeSentCode(sent(new Api.auth.SentCodeTypeSms({ length: 5 }), undefined, undefined));
-  assert.equal(decideNextAction(value).action, 'sms_sent');
+  assert.equal(decideNextAction(value).action, 'manual_code');
   assert.match(decideNextAction(value).reason, /تضمینی نیست/);
 });
 
@@ -49,7 +49,8 @@ test('اعتبارسنجی شماره، ایمیل و کد', () => {
   assert.throws(() => normalizePhone('09121234567'));
   assert.equal(normalizeEmail(' person@example.com '), 'person@example.com');
   assert.throws(() => normalizeEmail('not-an-email'));
-  assert.equal(normalizeCode(' 12345 '), '12345');
+  assert.equal(normalizeCode(' 12-345 '), '12345');
+  assert.equal(normalizeCode('۱۲۳۴۵'), '12345');
   assert.throws(() => normalizeCode('abc12'));
 });
 

@@ -64,19 +64,109 @@ test('جریان app->sms بعد از انتظار فقط یک resend می‌ز�
   const events = [];
   const initial = response(new Api.auth.SentCodeTypeApp({ length: 5 }), new Api.auth.CodeTypeSms(), 1);
   const resent = response(new Api.auth.SentCodeTypeSms({ length: 5 }));
-  const client = { invoke: async (request) => { events.push(request.className); return events.length === 1 ? initial : resent; } };
-  const logger = { info: () => {}, error: () => {} };
+  const client = { invoke: async (request) => {
+    events.push(request.className);
+    if (events.length === 1) return initial;
+    if (events.length === 2) return resent;
+    return new Api.auth.Authorization({ user: new Api.User({ id: 1, firstName: 'Test' }) });
+  } };
+  const logger = { info: () => {}, warn: () => {}, error: () => {} };
   let waited = 0;
   const clock = { time: Date.now() };
   const flow = new LoginDebugger({
-    client, apiId: 1, apiHash: 'a'.repeat(32), logger, prompt: {},
+    client, apiId: 1, apiHash: 'a'.repeat(32), logger,
+    prompt: { code: async () => '12345' },
     now: () => clock.time,
     wait: async (ms) => { waited = ms; clock.time += ms; },
   });
   const state = await flow.sendInitialCode(phone);
-  assert.deepEqual(events, ['auth.SendCode', 'auth.ResendCode']);
+  assert.deepEqual(events, ['auth.SendCode', 'auth.ResendCode', 'auth.SignIn']);
   assert.equal(waited, 1000);
   assert.equal(state.sent.type, 'sms');
+});
+
+test('app بدون next_type به جای توقف کد را با همان hash ورود می‌کند', async () => {
+  const requests = [];
+  const prompts = [];
+  const client = { invoke: async (request) => {
+    requests.push(request);
+    if (request instanceof Api.auth.SendCode) return response(new Api.auth.SentCodeTypeApp({ length: 4 }));
+    return new Api.auth.Authorization({ user: new Api.User({ id: 1, firstName: 'Test' }) });
+  } };
+  const flow = new LoginDebugger({
+    client, apiId: 1, apiHash: 'a'.repeat(32),
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+    prompt: { code: async (options) => { prompts.push(options); return '۱۲-۳۴'; } },
+  });
+  const state = await flow.sendInitialCode(phone);
+  assert.equal(requests.length, 2);
+  assert.ok(requests[1] instanceof Api.auth.SignIn);
+  assert.equal(requests[1].phoneCode, '1234');
+  assert.equal(requests[1].phoneCodeHash, hash);
+  assert.equal(prompts[0].length, 4);
+  assert.equal(prompts[0].timeoutMs, 240000);
+  assert.equal(state.completed, true);
+});
+
+test('کد نامعتبر پرامپت را باز نگه می‌دارد', async () => {
+  let signIns = 0;
+  let prompts = 0;
+  const client = { invoke: async (request) => {
+    if (request instanceof Api.auth.SendCode) return response(new Api.auth.SentCodeTypeApp({ length: 5 }));
+    signIns += 1;
+    if (signIns === 1) throw Object.assign(new Error('bad code'), { errorMessage: 'PHONE_CODE_INVALID' });
+    return new Api.auth.Authorization({ user: new Api.User({ id: 1, firstName: 'Test' }) });
+  } };
+  const flow = new LoginDebugger({
+    client, apiId: 1, apiHash: 'a'.repeat(32),
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+    prompt: { code: async () => { prompts += 1; return '12345'; } },
+  });
+  await flow.sendInitialCode(phone);
+  assert.equal(prompts, 2);
+  assert.equal(signIns, 2);
+});
+
+test('کد منقضی فقط یک sendCode جدید می‌سازد', async () => {
+  let sends = 0;
+  const client = { invoke: async (request) => {
+    if (request instanceof Api.auth.SendCode) {
+      sends += 1;
+      return response(new Api.auth.SentCodeTypeApp({ length: 5 }));
+    }
+    if (sends === 1) throw Object.assign(new Error('expired'), { errorMessage: 'PHONE_CODE_EXPIRED' });
+    return new Api.auth.Authorization({ user: new Api.User({ id: 1, firstName: 'Test' }) });
+  } };
+  const flow = new LoginDebugger({
+    client, apiId: 1, apiHash: 'a'.repeat(32),
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+    prompt: { code: async () => '12345' },
+  });
+  await flow.sendInitialCode(phone);
+  assert.equal(sends, 2);
+});
+
+test('SESSION_PASSWORD_NEEDED به SRP کتابخانه می‌رود', async () => {
+  let srpCalls = 0;
+  const client = {
+    invoke: async (request) => {
+      if (request instanceof Api.auth.SendCode) return response(new Api.auth.SentCodeTypeApp({ length: 5 }));
+      throw Object.assign(new Error('2FA'), { errorMessage: 'SESSION_PASSWORD_NEEDED' });
+    },
+    signInWithPassword: async (credentials, options) => {
+      srpCalls += 1;
+      assert.equal(credentials.apiId, 1);
+      assert.equal(await options.password('hint'), 'secret');
+      return new Api.User({ id: 1, firstName: 'Test' });
+    },
+  };
+  const flow = new LoginDebugger({
+    client, apiId: 1, apiHash: 'a'.repeat(32),
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+    prompt: { code: async () => '12345', password: async () => 'secret' },
+  });
+  await flow.sendInitialCode(phone);
+  assert.equal(srpCalls, 1);
 });
 
 test('در ایمیل setup ورودی‌ها به API می‌رسند ولی در logger نوشته نمی‌شوند', async () => {
@@ -85,10 +175,11 @@ test('در ایمیل setup ورودی‌ها به API می‌رسند ولی د
   const client = { invoke: async (request) => {
     requests.push(request);
     if (request instanceof Api.auth.SendCode) return response(new Api.auth.SentCodeTypeSetUpEmailRequired({}));
+    if (request instanceof Api.auth.SignIn) return new Api.auth.Authorization({ user: new Api.User({ id: 1, firstName: 'Test' }) });
     if (request instanceof Api.account.SendVerifyEmailCode) return new Api.account.SentEmailCode({ emailPattern: 'p•••@example.com', length: 6 });
     return new Api.auth.Authorization({ user: new Api.User({ id: 1, firstName: 'Test' }) });
   } };
-  const logger = { info: (step, data) => logs.push({ step, data }), error: (step, data) => logs.push({ step, data }) };
+  const logger = { info: (step, data) => logs.push({ step, data }), warn: (step, data) => logs.push({ step, data }), error: (step, data) => logs.push({ step, data }) };
   const flow = new LoginDebugger({
     client, apiId: 1, apiHash: 'a'.repeat(32), logger,
     prompt: { email: async () => 'person@example.com', emailCode: async () => '123456' },
