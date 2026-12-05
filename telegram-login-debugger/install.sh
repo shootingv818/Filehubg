@@ -25,7 +25,12 @@ if [ "$NODE_MAJOR" -lt 20 ] || ! command -v npm >/dev/null 2>&1; then
     $SUDO apt-get update
     $SUDO apt-get install -y ca-certificates curl
     # مخزن رسمی NodeSource؛ جایگزین Node قدیمی apt می‌شود، نه یک بسته کنار آن.
-    curl -fsSL https://deb.nodesource.com/setup_22.x | $SUDO -E bash -
+    # SUDO خالی در حالت root نباید قبل از -E قرار گیرد؛ -E فقط آرگومان sudo است.
+    if [ "$(id -u)" -eq 0 ]; then
+      curl -fsSL https://deb.nodesource.com/setup_22.x | env DEBIAN_FRONTEND=noninteractive bash -
+    else
+      curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+    fi
     $SUDO apt-get install -y --allow-downgrades nodejs
     hash -r
   else
