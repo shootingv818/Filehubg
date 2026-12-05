@@ -1,0 +1,105 @@
+# Telegram Login Debugger
+
+اسکریپت مستقل Node.js برای بررسی مرحله‌به‌مرحله ورود **حساب و شماره خودتان** با MTProto رسمی و کتابخانه نگهداری‌شده `teleproto` (سازگار با GramJS). هدف ابزار تشخیص این است که تلگرام واقعاً کدام کانال (ایمیل، SMS، اپ، تماس یا Fragment) را انتخاب کرده است.
+
+> **محدودیت قطعی تلگرام:** هیچ پارامتری برای اجبار `sendCode` به SMS یا اجبار درخواست ایمیل وجود ندارد. سرور تلگرام تصمیم می‌گیرد. در بسیاری از حساب‌ها SMS/تماس فقط با اپ رسمی موبایل و Firebase/Play Integrity ممکن است. این پروژه هیچ fingerprint، اعتبارنامه اپ رسمی یا توکن امنیتی را جعل نمی‌کند و SMS را تضمین نمی‌کند.
+
+## نصب روی سرور از GitHub
+
+```bash
+git clone https://github.com/shootingv818/Filehubg.git
+cd Filehubg/telegram-login-debugger
+bash install.sh
+```
+
+اگر مخزن قبلاً روی سرور هست:
+
+```bash
+cd /path/to/Filehubg
+git pull origin main
+cd telegram-login-debugger
+bash install.sh
+```
+
+نصب‌کننده Node.js و npm را بررسی، وابستگی‌های lock‌شده را نصب و تست‌ها را اجرا می‌کند. روی Ubuntu/Debian در نبود Node یا npm با apt آن‌ها را نصب می‌کند؛ در سایر سیستم‌ها Node 20+ را دستی نصب کنید. این اسکریپت هیچ درخواستی به تلگرام نمی‌فرستد.
+
+## نصب
+
+Node.js نسخه ۲۰ یا بالاتر لازم است.
+
+```sh
+cd telegram-login-debugger
+npm install
+cp .env.example .env
+```
+
+از حساب خودتان در <https://my.telegram.org/apps> یک `api_id` و `api_hash` بسازید و در `.env` بگذارید. این فایل در Git نادیده گرفته می‌شود.
+
+```env
+TELEGRAM_API_ID=12345678
+TELEGRAM_API_HASH=your_private_32_character_hash
+```
+
+## اجرا
+
+```sh
+npm start
+# یا:
+node src/cli.js
+```
+
+1. شماره را بین‌المللی وارد کنید؛ مثلاً `+989121234567`.
+2. ابزار `auth.sendCode` را فقط یک بار صدا می‌زند.
+3. نوع واقعی `type` و `next_type` و `timeout` را نمایش می‌دهد.
+4. اگر سرور `email_setup_required` بدهد، ایمیل خودتان و سپس کد ایمیل را می‌گیرد؛ با `account.sendVerifyEmailCode` و `EmailVerifyPurposeLoginSetup` و در نهایت `auth.signIn(emailVerification=...)`.
+5. اگر کد از قبل به ایمیل تنظیم‌شده رفته باشد، فقط کد ایمیل را می‌گیرد.
+6. اگر سرور `next_type=sms` بدهد، تا پایان `timeout` صبر می‌کند و سپس فقط یک `auth.resendCode` می‌زند. در غیر این صورت resend انجام نمی‌شود.
+
+ورودی API hash و کد ایمیل هنگام تایپ پنهان است. کد، شماره کامل، ایمیل، `phone_code_hash` و session در گزارش‌ها ذخیره نمی‌شوند.
+
+### نکته بسیار مهم درباره ترتیب ایمیل و SMS
+
+تأیید کد ایمیل با `auth.signIn` معمولاً **ورود را کامل می‌کند**. پس از آن دیگر جریان انتظار کدی وجود ندارد که بتوان برایش `resendCode` زد. بنابراین ادعای «اول اجبار ایمیل، بعد همان session حتماً SMS» از نظر پروتکل درست نیست. ابزار اگر تلگرام ایمیل را اجباری کند، ایمیل را کامل و نتیجه را گزارش می‌کند؛ برای بررسی مجدد کانال باید بعداً با session آزمایشی تازه شروع کنید، نه اینکه درخواست‌های پی‌در‌پی بسازد.
+
+اگر session از قبل وارد شده باشد، هیچ کدی نمی‌فرستد. برای اجرای تشخیصی جداگانه یک نام session تازه انتخاب کنید:
+
+```env
+TELEGRAM_SESSION_FILE=test-2.session
+```
+
+بعد از ورود موفق، این session یک نشست واقعی در حساب شماست. آن را مثل رمز عبور نگه دارید، در Telegram > Settings > Devices نشست‌های ناشناس را بررسی کنید و در صورت نیاز نشست را از خود تلگرام لغو کنید.
+
+## خواندن نتیجه
+
+گزارش JSONL در `logs/` با دسترسی محدود ساخته می‌شود.
+
+| مقدار | معنی |
+|---|---|
+| `type=sms` | سرور ارسال SMS را تأیید کرده؛ تحویل توسط اپراتور هنوز تضمین نیست |
+| `type=app` | کد به چت سرویس Telegram در نشست‌های دیگر رفته، نه SMS |
+| `type=email_setup_required` | تلگرام راه‌اندازی ایمیل را اجباری کرده |
+| `type=email_code` | کد به ایمیل تنظیم‌شده رفته |
+| `next_type=sms` | تنها حالتی که اسکریپت پس از timeout مجاز به resend برای SMS است |
+| `type=firebase_sms` | مسیر اپ رسمی موبایل؛ اسکریپت توکن یکپارچگی جعل نمی‌کند |
+| `type=fragment_sms` | کد در Fragment است، نه پیامک اپراتور |
+| `result=payment_required` | سرور پرداخت خواسته؛ اسکریپت متوقف می‌شود |
+
+خطاهای `FLOOD_WAIT_*`، `PHONE_NUMBER_FLOOD`، `SMS_CODE_CREATE_FAILED`، `SEND_CODE_UNAVAILABLE`، `PHONE_CODE_EXPIRED` و خطاهای ایمیل به فارسی توضیح داده می‌شوند. هیچ retry خودکاری روی خطا وجود ندارد؛ تلاش مکرر ممکن است محدودیت حساب را شدیدتر کند.
+
+## تست بدون شماره واقعی
+
+```sh
+npm test
+npm run check
+```
+
+تست‌ها با constructor واقعی teleproto و client ساختگی اجرا می‌شوند: تشخیص نوع پاسخ، state، حذف اسرار از لاگ، ساخت درخواست ایمیل و جلوگیری از resend زودهنگام/غیرمجاز. هیچ اتصال واقعی در تست برقرار نمی‌شود.
+
+## منابع رسمی
+
+- <https://core.telegram.org/api/auth>
+- <https://core.telegram.org/method/auth.sendCode>
+- <https://core.telegram.org/method/auth.resendCode>
+- <https://core.telegram.org/method/account.sendVerifyEmailCode>
+- <https://core.telegram.org/method/auth.signIn>
+- درخواست دسترسی SMS برای اپ‌های شخص ثالث واجد شرایط: `sms@telegram.org` با موضوع `#enableSMS`

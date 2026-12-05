@@ -4,3 +4,6 @@ node_modules/
 *.log
 .DS_Store
 *.tar.gz
+telegram-login-debugger/.env
+telegram-login-debugger/.runtime/
+telegram-login-debugger/logs/
