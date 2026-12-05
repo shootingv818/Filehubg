@@ -273,6 +273,21 @@ test('FLOOD_WAIT روی sendCode همان درخواست را پس از صبر �
   assert.equal(h.requests.filter((r) => r instanceof Api.auth.SendCode).length, 2);
 });
 
+test('RECAPTCHA_CHECK_signup به‌صورت recaptcha_required ثبت و متوقف می‌شود، نه تلاش مجدد', async () => {
+  let sendCodeCount = 0;
+  const h = harness(async (r) => {
+    h.requests.push(r);
+    if (r instanceof Api.account.GetPassword) throw error('AUTH_KEY_UNREGISTERED');
+    if (r instanceof Api.auth.SendCode) { sendCodeCount += 1; throw error('RECAPTCHA_CHECK_signup__6LdcRsEqAAAAAHUaNCc1GUe47g5jKlOzbJJiyIZt'); }
+    if (r instanceof Api.auth.SignIn) return authResult(1);
+  });
+  const result = await h.flow.sendInitialCode(phone);
+  assert.equal(result.stoppedReason, 'recaptcha_required');
+  assert.equal(sendCodeCount, 1);
+  assert.equal(h.requests.some((r) => r instanceof Api.auth.SignIn), false);
+  assert.ok(h.logs.some((x) => x.step.includes('کپچا')));
+});
+
 test('cooldown بر اساس fingerprint شماره و timestamp کار می‌کند', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'telegram-cooldown-'));
   let now = 1000;

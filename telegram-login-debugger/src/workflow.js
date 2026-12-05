@@ -137,6 +137,12 @@ export class LoginDebugger {
     } catch (error) {
       if (error?.errorMessage === 'SESSION_PASSWORD_NEEDED') return this.stop2FA(state, error);
       if (error?.errorMessage === 'SEND_CODE_UNAVAILABLE') return this.failedAttempt(state, 'SEND_CODE_UNAVAILABLE');
+      if (/^RECAPTCHA_/.test(error?.errorMessage || '') || /RECAPTCHA/i.test(error?.message || '')) {
+        state.stopped = true;
+        state.stoppedReason = 'recaptcha_required';
+        this.logger.warn('کپچا توسط تلگرام خواسته شد؛ این ابزار آن را دور نمی‌زند.', { ...describeError(error), required: 'از IP/شبکه غیر datacenter یا دستگاه رسمی استفاده کنید.' });
+        return state;
+      }
       this.logger.error('getPassword/sendCode ناموفق', errorDetails(error));
       return this.failedAttempt(state, error?.errorMessage || 'start_failed');
     }
@@ -168,8 +174,10 @@ export class LoginDebugger {
     } catch (error) {
       if (error?.errorMessage === 'SESSION_PASSWORD_NEEDED') return this.stop2FA(state, error);
       if (error?.errorMessage === 'SEND_CODE_UNAVAILABLE') return this.failedAttempt(state, 'SEND_CODE_UNAVAILABLE');
-      if (/^FLOOD_WAIT_\d+$/.test(error?.errorMessage || '')) {
+      if (/^FLOOD_WAIT_\d+$/.test(error?.errorMessage || '') && !this.floodHandled.has('sendCode')) {
+        this.floodHandled.add('sendCode');
         const seconds = Number(error.seconds ?? error.errorMessage.split('_').at(-1));
+        this.logger.warn('FLOOD_WAIT روی sendCode؛ صبر و همان variant فقط یک‌بار', { seconds });
         await this.wait(seconds * 1000);
         await this.sendCode(state, 1);
         return this.handleResponse(state);
