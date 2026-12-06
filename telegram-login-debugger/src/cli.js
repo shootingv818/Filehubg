@@ -77,6 +77,8 @@ async function main() {
     resetSessions,
     loginEmail: loginEmail ? normalizeEmail(loginEmail) : '',
     emailDomain,
+    captchaProvider: process.env.CAPTCHA_PROVIDER || '',
+    captchaKey: process.env.CAPTCHA_KEY || '',
     cooldown: new Cooldown(path.join(runtime, 'cooldown'), cooldownMs),
     previousAuthorizationHash: null,
     createFreshClient: async () => {
@@ -94,6 +96,8 @@ async function main() {
       email: async () => normalizeEmail(loginEmail || await rl.question('ایمیل: ')),
       confirmResetSessions: async () => (await rl.question('برای باطل‌کردن همه نشست‌ها دقیقاً RESET ALL SESSIONS تایپ کنید: ')).trim() === 'RESET ALL SESSIONS',
       password: async () => { password = await secret('رمز دو مرحله‌ای تلگرام (پنهان): '); return password; },
+      firstName: async () => rl.question('نام کوچک برای ثبت‌نام: '),
+      lastName: async () => rl.question('نام خانوادگی برای ثبت‌نام: '),
     },
   });
   try {

@@ -18,9 +18,9 @@ test('ساخت TelegramClient با پروفایل Android و خاموش‌کرد
   });
   assert.equal(typeof client.setLogLevel, 'function');
   client.setLogLevel('none');
-  assert.equal(client._initRequest.deviceModel, 'Samsung SM-G991B');
-  assert.equal(client._initRequest.systemVersion, '14');
-  assert.equal(client._initRequest.appVersion, '10.9.1');
+  assert.equal(client._initRequest?.deviceModel, 'Samsung SM-G991B');
+  assert.equal(client._initRequest?.systemVersion, '14');
+  assert.equal(client._initRequest?.appVersion, '10.9.1');
 });
 
 test('CLI بدون اتصال شبکه import می‌شود و هیچ main خودکار ندارد', async () => {

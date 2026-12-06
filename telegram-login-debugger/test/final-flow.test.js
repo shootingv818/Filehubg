@@ -288,6 +288,66 @@ test('RECAPTCHA_CHECK_signup به‌صورت recaptcha_required ثبت و متو
   assert.ok(h.logs.some((x) => x.step.includes('کپچا')));
 });
 
+test('RECAPTCHA_CHECK با CAPTCHA_KEY و capsolver توکن را با InvokeWithReCaptcha مصرف می‌کند و CAPTCHA_KEY لاگ نمی‌شود', async () => {
+  let sendCodeCount = 0;
+  const h = harness(async (r) => {
+    h.requests.push(r);
+    if (r instanceof Api.account.GetPassword) throw error('AUTH_KEY_UNREGISTERED');
+    if (r instanceof Api.auth.SendCode) {
+      sendCodeCount += 1;
+      if (sendCodeCount === 1) throw error('RECAPTCHA_CHECK_signup__6LdcRsEqAAAAAHUaNCc1GUe47g5jKlOzbJJiyIZt');
+      return sms();
+    }
+    if (r instanceof Api.auth.SignIn) return authResult(1);
+    if (r instanceof Api.account.ChangeAuthorizationSettings) return { className: 'BoolTrue' };
+  }, {
+    captchaProvider: 'capsolver', captchaKey: 'CAPSOLVER_SECRET_123',
+    wait: async (ms) => { h.logs.push({ step: 'wait', ms }); },
+  });
+  h.flow.fetchImpl = async (url, init) => {
+    const body = JSON.parse(init?.body || '{}');
+    if (String(url).includes('createTask')) return { ok: true, json: async () => ({ errorId: 0, taskId: 'task-1' }) };
+    if (String(url).includes('getTaskResult')) return { ok: true, json: async () => ({ status: 'ready', solution: { gRecaptchaResponse: 'RECAPTCHA_TOKEN_VALUE' } }) };
+    return { ok: false, json: async () => ({}) };
+  };
+  await h.flow.sendInitialCode(phone);
+  const wrapped = h.requests.find((r) => r instanceof Api.InvokeWithReCaptcha);
+  assert.ok(wrapped);
+  assert.equal(wrapped.token, 'RECAPTCHA_TOKEN_VALUE');
+  assert.ok(wrapped.query instanceof Api.auth.SendCode);
+  assert.equal(h.requests.filter((r) => r instanceof Api.auth.SendCode).length, 1);
+  assert.equal(h.requests.filter((r) => r instanceof Api.InvokeWithReCaptcha).length, 1);
+  assert.equal(JSON.stringify(h.logs).includes('CAPSOLVER_SECRET_123'), false);
+  assert.ok(h.logs.some((x) => x.step.includes('کپچا حل شد')));
+});
+
+test('RECAPTCHA_CHECK بدون CAPTCHA_KEY مسیر قبلی را نگه می‌دارد', async () => {
+  const h = harness(async (r) => {
+    h.requests.push(r);
+    if (r instanceof Api.account.GetPassword) throw error('AUTH_KEY_UNREGISTERED');
+    if (r instanceof Api.auth.SendCode) throw error('RECAPTCHA_CHECK_signup__sitekey123');
+  });
+  const result = await h.flow.sendInitialCode(phone);
+  assert.equal(result.stoppedReason, 'recaptcha_required');
+  assert.equal(h.requests.some((r) => r instanceof Api.InvokeWithReCaptcha), false);
+});
+
+test('signUp بعد از auth.AuthorizationSignUpRequired با نام کامل', async () => {
+  const h = harness(async (r) => {
+    h.requests.push(r);
+    if (r instanceof Api.account.GetPassword) throw error('AUTH_KEY_UNREGISTERED');
+    if (r instanceof Api.auth.SendCode) return sms();
+    if (r instanceof Api.auth.SignIn) return new Api.auth.AuthorizationSignUpRequired({});
+    if (r instanceof Api.auth.SignUp) return authResult(1);
+    if (r instanceof Api.account.ChangeAuthorizationSettings) return { className: 'BoolTrue' };
+  }, { prompt: { code: async (arg) => { h.prompts.push(arg); return '12345'; }, firstName: async () => 'Ali', lastName: async () => 'Reza' } });
+  const result = await h.flow.sendInitialCode(phone);
+  assert.equal(result.user.id, 1);
+  const signUp = h.requests.find((r) => r instanceof Api.auth.SignUp);
+  assert.equal(signUp.firstName, 'Ali');
+  assert.equal(signUp.lastName, 'Reza');
+});
+
 test('cooldown بر اساس fingerprint شماره و timestamp کار می‌کند', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'telegram-cooldown-'));
   let now = 1000;

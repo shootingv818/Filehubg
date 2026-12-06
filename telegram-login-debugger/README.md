@@ -16,6 +16,7 @@ chmod 600 .env
 - `TELEGRAM_LOGIN_COOLDOWN_MINUTES=5`: cooldown بین اجراهای همان شماره.
 - `TELEGRAM_SESSION_FILE=login.session`: نام خصوصی session در `.runtime`. پیش‌فرض جدید برای شروع بدون نشست، session قبلی را پاک نمی‌کند و آن را بارگیری نمی‌کند.
 - `TELEGRAM_APP_EMAIL=true`: مسیر ایمیل در پاسخ app.
+- `CAPTCHA_PROVIDER=capsolver` / `2captcha` و `CAPTCHA_KEY`: اختیاری برای حل `RECAPTCHA_CHECK_<action>__<sitekey>`؛ بدون key مسیر هشدار قبلی حفظ می‌شود.
 
 ## اجرا
 
@@ -44,7 +45,7 @@ node src/cli.js --official-profile=android --probe-invalid-code
 5. `account.verifyEmail` با `Api.EmailVerificationCode` و طول `account.SentEmailCode.length`.
 6. پاسخ `emailVerifiedLogin.sentCode` به همان حالت ورود می‌رود. اگر خالی باشد، یک `sendCode` تازه؛ نه `signIn` با کد خالی.
 7. نوع نهایی: `sms`، `email_code`، `app`، `call` و `missedCall` با prompt مربوط و `type.length`. `manual_code` fallback آخر است.
-8. `auth.signIn({ phoneNumber, phoneCodeHash, phoneCode })`.
+8. `auth.signIn({ phoneNumber, phoneCodeHash, phoneCode })`. اگر پاسخ `auth.authorizationSignUpRequired` باشد، با `firstName`/`lastName` از prompt، `auth.signUp` انجام می‌شود.
 9. `SESSION_PASSWORD_NEEDED` وضعیت `۲FA` و توقف است؛ طبق بریف نهایی SRP انجام نمی‌شود.
 10. پس از موفقیت، session تازه ذخیره می‌شود. `account.changeAuthorizationSettings({ hash, confirmed: true })` فقط در صورت وجود hash عددی واقعی نشست در پاسخ انجام می‌شود؛ auth-key hash جایگزین آن نمی‌شود.
 
@@ -55,6 +56,7 @@ node src/cli.js --official-profile=android --probe-invalid-code
 - `TASK_ALREADY_EXISTS`: ۳۰ ثانیه و یک تلاش کنترل‌شده.
 - `FLOOD_WAIT_X`: X ثانیه و فقط یک تلاش کنترل‌شده برای هر بخش.
 - `SEND_CODE_UNAVAILABLE`: fallback امن؛ اگر hash وجود نداشته باشد `signIn` نامعتبر ارسال نمی‌شود.
+- `RECAPTCHA_CHECK_<action>__<sitekey>`: اگر `CAPTCHA_PROVIDER` و `CAPTCHA_KEY` تنظیم شده باشند، با سرویس انتخابی حل و بلافاصله با `invokeWithReCaptcha({ token, query })` مصرف می‌شود؛ poll هر ۵ ثانیه تا ۱۲۰ ثانیه و در timeout یک createTask دیگر. اگر باز کپچا آمد حداکثر دو بار دیگر تکرار می‌شود و سپس توقف. توکن ماسک می‌شود و CAPTCHA_KEY هرگز لاگ نمی‌شود.
 - هیچ retry با همان `sendVerifyEmailCode` و همان ورودی انجام نمی‌شود.
 - `PHONE_CODE_INVALID` در `--probe-invalid-code` یعنی hash برای signIn شناخته شده؛ نه تضمین معتبر بودن آن برای متد account.
 

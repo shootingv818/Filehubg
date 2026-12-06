@@ -2,6 +2,7 @@ import { Api } from 'teleproto';
 import { decideNextAction, describeError, normalizeCode, safeSentCode } from './protocol.js';
 import { errorDetails, fingerprint, rpcObject } from './logger.js';
 import { deriveAuthorizationHash, replacementEmail, sendCodeRequest } from './config.js';
+import { maskCaptchaToken, parseRecaptchaError, solveCaptcha } from './captcha.js';
 
 export function hashFingerprint(value) { return fingerprint(value); }
 export function createLoginState(phone) {
@@ -51,6 +52,9 @@ export class LoginDebugger {
     const { resetSessions, ...rest } = options;
     Object.assign(this, { appEmailEnabled: true, probeInvalidCode: false, ...rest });
     this.resetSessionsEnabled = Boolean(options.resetSessions);
+    this.captchaProvider = options.captchaProvider || '';
+    this.captchaKey = options.captchaKey || '';
+    this.captchaHandled = new Set();
     this.client = options.client;
     this.logRpc = (data) => (this.logger.rpc ? this.logger.rpc(data) : this.logger.info('RPC', data));
     this.emailCandidates = [this.loginEmail || ''];
@@ -140,7 +144,7 @@ export class LoginDebugger {
       if (/^RECAPTCHA_/.test(error?.errorMessage || '') || /RECAPTCHA/i.test(error?.message || '')) {
         state.stopped = true;
         state.stoppedReason = 'recaptcha_required';
-        this.logger.warn('کپچا توسط تلگرام خواسته شد؛ این ابزار آن را دور نمی‌زند.', { ...describeError(error), required: 'از IP/شبکه غیر datacenter یا دستگاه رسمی استفاده کنید.' });
+        this.logger.warn('کپچا توسط تلگرام خواسته شد و حل نشد؛ جریان متوقف شد.', { ...describeError(error), captchaExhausted: error.captchaExhausted || false, captchaSolveFailed: error.captchaSolveFailed || false });
         return state;
       }
       this.logger.error('getPassword/sendCode ناموفق', errorDetails(error));
@@ -186,11 +190,41 @@ export class LoginDebugger {
     }
   }
   async sendCode(state, variant) {
-    const response = await this.rpc(`auth.sendCode:variant${variant}`, sendCodeRequest(state.phone, this.apiId, this.apiHash, variant));
+    const request = sendCodeRequest(state.phone, this.apiId, this.apiHash, variant);
+    const response = await this.invokeSendCode(state, request, variant, 0);
     updateLoginState(state, response);
     state.lastSendCodeAt = performance.now();
     this.logger.info('نتیجه sendCode', { variant, type: state.sent.type, codeLength: state.sent.codeLength, hashFingerprint: hashFingerprint(state.phoneCodeHash), hashLength: state.phoneCodeHash.length, hashSource: state.hashSource });
     return response;
+  }
+
+  async invokeSendCode(state, request, variant, retryCount) {
+    try {
+      return await this.rpc(`auth.sendCode:variant${variant}`, request);
+    } catch (error) {
+      const captcha = parseRecaptchaError(error);
+      if (!captcha) throw error;
+      if (!this.captchaProvider || !this.captchaKey) throw error;
+      const methodKey = `${captcha.action}__${captcha.sitekey}`;
+      if (retryCount >= 2 || this.captchaHandled.size >= 3) {
+        throw Object.assign(error, { captchaExhausted: true, captchaAttempts: retryCount });
+      }
+      this.captchaHandled.add(methodKey);
+      const started = Date.now();
+      let solution;
+      try {
+        solution = await solveCaptcha({ provider: this.captchaProvider, key: this.captchaKey, sitekey: captcha.sitekey, wait: this.wait, fetchImpl: this.fetchImpl });
+      } catch (captchaError) {
+        this.logger.error('حل کپچا ناموفق', { provider: this.captchaProvider, action: captcha.action, sitekey: captcha.sitekey, error: errorDetails(captchaError) });
+        throw Object.assign(error, { captchaSolveFailed: true });
+      }
+      this.logger.warn('کپچا حل شد و بلافاصله با همان query مصرف می‌شود', {
+        action: captcha.action, sitekey: captcha.sitekey, provider: this.captchaProvider,
+        durationMs: solution.durationMs, solveAttempts: solution.attempts,
+        tokenMasked: maskCaptchaToken(solution.token), retryCount: retryCount + 1,
+      });
+      return await this.invokeSendCode(state, new Api.InvokeWithReCaptcha({ token: solution.token, query: request }), variant, retryCount + 1);
+    }
   }
   async handleResponse(state) {
     if (state.stopped || state.completed) return state;
@@ -336,6 +370,15 @@ export class LoginDebugger {
       catch (error) { this.logger.error('دریافت کد ناموفق', errorDetails(error)); throw error; }
       try {
         const result = await this.rpc('auth.signIn', createRequests(state).signIn(code));
+        if (result instanceof Api.auth.AuthorizationSignUpRequired) {
+          const firstName = String(await this.prompt.firstName?.() || '').trim() || 'User';
+          const lastName = String(await this.prompt.lastName?.() || '').trim() || '';
+          const signedUp = await this.rpc('auth.signUp', new Api.auth.SignUp({ phoneNumber: state.phone, phoneCodeHash: requireHash(state), firstName, lastName }));
+          const authorization = authorizationFrom(signedUp);
+          state.completed = true;
+          this.logger.info('auth.authorizationSignUpRequired با auth.signUp تکمیل شد');
+          return authorization;
+        }
         const authorization = authorizationFrom(result);
         state.completed = true;
         const hash = deriveAuthorizationHash(authorization, this.previousAuthorizationHash);
